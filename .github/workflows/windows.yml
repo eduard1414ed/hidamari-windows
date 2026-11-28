@@ -71,10 +71,10 @@ jobs:
           dotnet-version: '10.0.x'
       - name: The package for the Store
         shell: pwsh
-        run: ci/package.ps1 -Version 1.1.0 -Out out/store
+        run: ci/package.ps1 -Version 1.1.1 -Out out/store
       - name: A newer package, for the update check only
         shell: pwsh
-        run: ci/package.ps1 -Version 1.1.1 -Out out/update
+        run: ci/package.ps1 -Version 1.1.2 -Out out/update
       - uses: actions/upload-artifact@v5
         with:
           name: Hidamari-msix
