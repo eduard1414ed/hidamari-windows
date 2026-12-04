@@ -10,8 +10,12 @@ static class Strings
 
     // ---------- seen on the card ----------
     public const string FollowSun = "Live sun";
-    /// in the film's order, the scene's number as on the Mac: the prototype's four, then the four of update 1.4 (Windows 1.1)
-    public static readonly string[] Scenes = { "Dapples", "Window", "Blinds", "Water", "Prism", "Moon Gate", "Tree", "Glass Blocks" };
+    /// in the film's order, the scene's number as on the Mac: the prototype's four, then the four of update 1.4 (Windows 1.1),
+    /// then the New Year collection of the Mac's update 1.5 (Windows 1.2)
+    public static readonly string[] Scenes = { "Dapples", "Window", "Blinds", "Water", "Prism", "Moon Gate", "Tree", "Glass Blocks",
+        "Holiday Tree", "Sparkles", "Snow", "Frost" };
+    /// the heading over the New Year row of the film, after a snowflake (the Mac's update 1.5)
+    public const string NewYearSeries = "LIMITED NEW YEAR SERIES";
     public const string LiveWeather = "Live weather";
     /// the third switch, only at the scenes that move (dapples, water): the live motion (the Mac's update 1.1)
     public const string Animation = "Animation";

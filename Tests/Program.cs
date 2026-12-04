@@ -188,7 +188,7 @@ static bool Try(Func<bool> f) { try { return f(); } catch { return false; } }
 {
     using var gz = new System.IO.Compression.GZipStream(File.OpenRead(Path.Combine(here, "lighting.json.gz")), System.IO.Compression.CompressionMode.Decompress);
     using var doc = System.Text.Json.JsonDocument.Parse(gz);
-    int states = 0, off = 0, newer = 0; double worst = 0; string worstAt = "", firstOff = "";
+    int states = 0, off = 0, newer = 0, newYear = 0; double worst = 0; string worstAt = "", firstOff = "";
     foreach (var item in doc.RootElement.EnumerateArray())
     {
         var name = item.GetProperty("name").GetString()!;
@@ -256,6 +256,15 @@ static bool Try(Func<bool> f) { try { return f(); } catch { return false; } }
                 Near("tree.wind", tk.Wind, tr.GetProperty("wind").GetDouble());
             }
         }
+        // the Mac's update 1.5: the moon, the morning, the Holiday Tree's place, which New Year pictures the frame reads
+        if (s.TryGetProperty("moon", out _))
+        {
+            pairs.Add(("moon", u.Moon, A("moon"))); pairs.Add(("morning", new[] { u.Morning }, A("morning")));
+            pairs.Add(("xmasRect", u.XmasRect, A("xmasRect")));
+            if (s.GetProperty("readsXmas").GetBoolean() != u.ReadsXmas) Bad("readsXmas");
+            if (s.GetProperty("readsSnow").GetBoolean() != u.ReadsSnow) Bad("readsSnow");
+            if (name.StartsWith("v15-")) newYear++;
+        }
         if (s.GetProperty("mirror").GetBoolean() != u.Mirror) Bad("mirror");
         if (s.GetProperty("plant").GetString()!.Replace("(", "").Replace(")", "").ToLowerInvariant() != u.Plant.ToString().ToLowerInvariant()) Bad($"plant {u.Plant}");   // Swift: photo(5)
         foreach (var (pname, cs, swift) in pairs)
@@ -267,9 +276,9 @@ static bool Try(Func<bool> f) { try { return f(); } catch { return false; } }
         if (name.StartsWith("v14-")) newer++;
         if (bad) off++;
     }
-    Result("the shader's numbers are the Mac's (Swift) for every state", states > 1000 && newer > 250 && off == 0,
+    Result("the shader's numbers are the Mac's (Swift) for every state", states > 1000 && newer > 250 && newYear > 250 && off == 0,
         $"{states} states (the 119 compared on the screen, 624 more moments, places, walls, motions, and {newer} of the Mac's update 1.4: the four new scenes, " +
-        $"the Tree rustling, the window and the blinds in motion), {off} differ{(off > 0 ? $", first: {firstOff}" : "")}; largest difference {worst:E1} ({worstAt})");
+        $"the Tree rustling, the window and the blinds in motion; {newYear} of the Mac's update 1.5: the New Year collection), {off} differ{(off > 0 ? $", first: {firstOff}" : "")}; largest difference {worst:E1} ({worstAt})");
 }
 
 // ---------------- the Mac's update 1.4: the motion's clocks frame by frame, as the Mac's Swift runs them ----------------
@@ -334,10 +343,13 @@ static bool Try(Func<bool> f) { try { return f(); } catch { return false; } }
     bool kinds = MotionClock.KindFor(0) == MotionClock.Kind.Leaves && MotionClock.KindFor(3) == MotionClock.Kind.Water && MotionClock.KindFor(7) == MotionClock.Kind.Tree
         && MotionClock.KindFor(1) == MotionClock.Kind.Window && MotionClock.KindFor(2) == MotionClock.Kind.Window && MotionClock.KindFor(4) == MotionClock.Kind.Leaves;
     bool moves = Scenes.All.Where(WallLighting.Moves).SequenceEqual(new[] { 0, 1, 2, 3, 7 });
-    bool mirrors = Scenes.All.Where(Scenes.Mirrors).SequenceEqual(new[] { 1, 2, 6, 7, 8 });
-    bool known = Scenes.All.All(Scenes.IsKnown) && !Scenes.IsKnown(5) && !Scenes.IsKnown(9) && !Scenes.IsKnown(-1) && Scenes.Index(8) == 7;
-    Result("scenes (the Mac's update 1.4): which move, which mirror, which numbers are scenes", kinds && moves && mirrors && known,
-        $"move: {string.Join(" ", Scenes.All.Where(WallLighting.Moves))}; mirror with Light from: {string.Join(" ", Scenes.All.Where(Scenes.Mirrors))}; scenes {string.Join(" ", Scenes.All)} (5 free)");
+    bool mirrors = Scenes.All.Where(Scenes.Mirrors).SequenceEqual(new[] { 1, 2, 6, 7, 8, 9, 11 });
+    bool known = Scenes.All.All(Scenes.IsKnown) && !Scenes.IsKnown(5) && !Scenes.IsKnown(13) && !Scenes.IsKnown(99) && !Scenes.IsKnown(-1)
+        && Scenes.Index(8) == 7 && Scenes.Index(12) == 11;
+    // the Mac's update 1.5: the New Year row, the scenes that draw their own wall
+    bool newYear = Scenes.NewYear.SequenceEqual(new[] { 9, 10, 11, 12 }) && Scenes.All.Where(Scenes.OwnsItsWall).SequenceEqual(new[] { 11, 12 });
+    Result("scenes (the Mac's updates 1.4 and 1.5): which move, which mirror, which numbers are scenes, the New Year row", kinds && moves && mirrors && known && newYear,
+        $"move: {string.Join(" ", Scenes.All.Where(WallLighting.Moves))}; mirror with Light from: {string.Join(" ", Scenes.All.Where(Scenes.Mirrors))}; scenes {string.Join(" ", Scenes.All)} (5 free); New Year {string.Join(" ", Scenes.NewYear)}, own wall {string.Join(" ", Scenes.All.Where(Scenes.OwnsItsWall))}");
 }
 
 // ---------------- the Mac's update 1.4: the window's plant in the wind (WindowLeaves), as the Mac's Swift poses it ----------------

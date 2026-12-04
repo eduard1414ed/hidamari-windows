@@ -350,6 +350,10 @@ sealed class D3DRenderer : IWallRenderer
         using (var b = Shot(6, 2)) o["moon-gate"] = Small(b);
         using (var b = Shot(7, 2)) o["tree"] = Small(b);
         using (var b = Shot(8, 2)) o["glass-blocks"] = Small(b);
+        // Mac update 1.5: the Holiday Tree and Sparkles light the own wall; Snow and Frost draw their own wall, so the
+        // card shows the app's own pictures of them (snow-0, frost-0) whatever the wall
+        using (var b = Shot(9, 2)) o["holiday-tree"] = Small(b);
+        using (var b = Shot(10, 2)) o["sparkles"] = Small(b);
         return o;
     });
 

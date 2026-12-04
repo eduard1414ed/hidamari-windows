@@ -110,12 +110,19 @@ function arcFor(midnight, p) {
 
 // ---------- Scenes, plants, walls, weather ----------
 /** The scenes in the film's order, by their numbers (the Mac's Scene): the prototype's four, then the four of
- *  update 1.4 as numbered in their sketch, 5 kept free. Saved settings hold the numbers; S.scenes is in this order. */
-const SCENES = [0, 1, 2, 3, 4, 6, 7, 8];
-const SCENE_KEYS = { 0: 'dapples', 1: 'window', 2: 'blinds', 3: 'water', 4: 'prism', 6: 'moon-gate', 7: 'tree', 8: 'glass-blocks' };
+ *  update 1.4 as numbered in their sketch, 5 kept free, then the New Year collection of the Mac's update 1.5 (their own
+ *  row). Saved settings hold the numbers; S.scenes is in this order. */
+const SCENES = [0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12];
+/** The Mac's update 1.5: the limited New Year series, in its own row (Scene.newYear). */
+const NEW_YEAR = [9, 10, 11, 12];
+/** Snow and Frost draw their own wall, snow or glass (Scene.ownsItsWall). */
+const OWNS_WALL = [11, 12];
+const SCENE_KEYS = { 0: 'dapples', 1: 'window', 2: 'blinds', 3: 'water', 4: 'prism', 6: 'moon-gate', 7: 'tree', 8: 'glass-blocks',
+  9: 'holiday-tree', 10: 'sparkles', 11: 'snow', 12: 'frost' };
 const sceneName = (sc) => S.scenes[SCENES.indexOf(sc)];
-/** Light from: Right draws these mirrored, and their pictures turn over (Scene.mirrors: not the Prism, Ed 25 November 2026). */
-const MIRRORS = [1, 2, 6, 7, 8];
+/** Light from: Right draws these mirrored, and their pictures turn over (Scene.mirrors: not the Prism, Ed 25 November 2026;
+ *  the Holiday Tree and Snow, not Sparkles and Frost, Ed 4 December 2026). */
+const MIRRORS = [1, 2, 6, 7, 8, 9, 11];
 /** The scenes that move, with their Animation row (WallLighting.moves: dapples, window, blinds, water, tree). */
 const MOVES = [0, 1, 2, 3, 7];
 /** Which side of its picture a narrow frame keeps, where the light is (Scene.thumbAlignment); the rest the middle. */
@@ -130,7 +137,8 @@ const shownWeather = (scene) => choices(scene).includes(A.weather) ? A.weather :
 /** A picture of the scenes or plants on the chosen wall: the app's own for the approved walls (made when it is built,
  *  as the site's), the ones drawn for the own wall (OwnWallThumbs on the Mac) from the app's folder. */
 const thumb = (name) => A.wall === OWN ? `https://own.hidamari/${name}.jpg?v=${A.ownThumbs}` : `img/thumbs/${name}-${A.wall}.jpg`;
-const sceneThumb = (sc) => thumb(sc === 1 ? `window-${A.plant}` : SCENE_KEYS[sc]);
+/** Snow and Frost draw their own wall, the same on every wall: the pictures made with the app, also for the own wall. */
+const sceneThumb = (sc) => OWNS_WALL.includes(sc) ? `img/thumbs/${SCENE_KEYS[sc]}-0.jpg` : thumb(sc === 1 ? `window-${A.plant}` : SCENE_KEYS[sc]);
 
 // ---------- The film's rows (CardParts.swift: FilmPage, FilmLayout) ----------
 /** 54 high, 3 apart, the chosen frame 2.6 times as wide; 4 points of each edge behind the stack show; the card's
@@ -142,8 +150,9 @@ const EDGE_LOOKS = [{ height: 46, opacity: 0.6 }, { height: 38, opacity: 0.42 }]
  *  on top the first of them (while the second row is closed, the chosen scene when it is one of them), behind it the
  *  edges of the next two. `more`: the second row, the same scenes in the film's order. */
 function filmPage(chosen, open) {
-  if (SCENES.length <= FILM.size + 1) return { scenes: SCENES, stack: [], more: [], edges: [] };
-  const scenes = SCENES.slice(0, FILM.size), more = SCENES.slice(FILM.size);
+  const all = SCENES.filter((sc) => !NEW_YEAR.includes(sc));     // the New Year scenes have their own row (update 1.5)
+  if (all.length <= FILM.size + 1) return { scenes: all, stack: [], more: [], edges: [] };
+  const scenes = all.slice(0, FILM.size), more = all.slice(FILM.size);
   const stack = !open && more.includes(chosen) ? [chosen].concat(more.filter((x) => x !== chosen)) : more;
   return { scenes, more, stack, edges: stack.slice(1, 3) };
 }
@@ -260,12 +269,20 @@ function sceneFrame(sc, parent) {
   const img = el('img', '', { alt: '', decoding: 'async', draggable: 'false' });
   const name = el('span', 'scene-name', { 'aria-hidden': 'true' }); name.textContent = sceneName(sc);
   b.append(img, name);
-  b.addEventListener('click', () => { if (A.scene !== sc) choose({ scene: sc }); });
+  b.addEventListener('click', () => {
+    // the own-wall picker has nothing to change while Snow or Frost is shown (NewYearRow)
+    if (OWNS_WALL.includes(sc) && ui.pickerOpen) { ui.pickerOpen = false; post({ type: 'picker', open: false }); }
+    if (A.scene !== sc) choose({ scene: sc }); else render();
+  });
   parent.appendChild(b);
   return { sc, b, img };
 }
-/** Every scene's frame: the first row's in the film, the others' in the second row. */
-const sceneButtons = PAGE.scenes.map((sc) => sceneFrame(sc, $('film'))).concat(PAGE.more.map((sc) => sceneFrame(sc, $('moreFilm'))));
+/** Every scene's frame: the first row's in the film, the others' in the second row, the New Year ones in their row. */
+const sceneButtons = PAGE.scenes.map((sc) => sceneFrame(sc, $('film'))).concat(PAGE.more.map((sc) => sceneFrame(sc, $('moreFilm'))))
+  .concat(NEW_YEAR.map((sc) => sceneFrame(sc, $('newYearFilm'))));
+// the snowflake as a text character (U+2744 U+FE0E: drawn as text, not as an emoji), as in the mockup
+$('newYearHeading').textContent = '\u2744\uFE0E ' + S.newYearSeries;
+$('newYearHeading').setAttribute('aria-label', S.newYearSeries);
 const frameOf = (sc) => sceneButtons.find((f) => f.sc === sc);
 // the stack at the end of the first row: a click opens the second row (while that is open the stack is not shown)
 const stackGroup = el('div', 'stack-group');
@@ -693,6 +710,8 @@ function renderFilm() {
   const place = (b, width, i) => { b.style.width = width.toFixed(2) + 'px'; b.style.marginLeft = i > 0 ? FILM.gap + 'px' : '0px'; };
   page.scenes.forEach((sc, i) => place(frameOf(sc).b, row1.w(i), i));
   page.more.forEach((sc, i) => place(frameOf(sc).b, row2.w(i), i));
+  const row3 = filmLayout(NEW_YEAR.length, NEW_YEAR.indexOf(A.scene));
+  NEW_YEAR.forEach((sc, i) => place(frameOf(sc).b, row3.w(i), i));
   for (const { sc, b, img } of sceneButtons) {
     attr(b, 'aria-pressed', sc === A.scene);
     b.classList.toggle('mirrored', mirrored(sc));
@@ -765,7 +784,7 @@ function render() {
   card.classList.toggle('searching', search.open);
   $('search').hidden = !search.open;
   attr($('top').querySelector('.top-left'), 'aria-hidden', search.open);
-  attr($('walls'), 'aria-hidden', search.open);
+  attr($('walls'), 'aria-hidden', search.open || OWNS_WALL.includes(A.scene));
   if (search.open) renderRows();
   text($('time'), hhmm(t.min));
   attr(arcBox, 'aria-valuenow', Math.floor(t.min));
@@ -779,8 +798,12 @@ function render() {
   // while the sun is not followed, an empty ring stays where the real sun is now
   if (A.follow) attr(realSun, 'display', 'none');
   else { attr(realSun, 'display', 'inline'); attr(realSun, 'cx', arc.x(t.nowMin).toFixed(1)); attr(realSun, 'cy', arc.y(t.nowMin).toFixed(1)); }
-  wallButtons.forEach((b, i) => attr(b, 'aria-pressed', i === A.wall));
-  attr(ownButton, 'aria-pressed', A.wall === OWN);
+  // Snow and Frost (update 1.5): the colours dimmed, none marked, none can be clicked; the chosen wall is kept
+  const dimmed = OWNS_WALL.includes(A.scene);
+  $('walls').classList.toggle('dimmed', dimmed);
+  $('walls').inert = dimmed;
+  wallButtons.forEach((b, i) => attr(b, 'aria-pressed', i === A.wall && !dimmed));
+  attr(ownButton, 'aria-pressed', A.wall === OWN && !dimmed);
   attr(ownButton, 'aria-label', ui.pickerOpen ? `${S.ownWall}, ${S.open}` : S.ownWall);
 
   // scenes, plants, switches, weather
@@ -864,6 +887,7 @@ function layout() {
       lines: searchLines.map((b) => ({ text: b.getAttribute('aria-label'), rect: r(b), lit: b.classList.contains('lit') })) }, wave: r($('wave')), dial: r($('dial')), follow: r($('followSwitch')), live: r($('liveSwitch')), animation: r($('animationSwitch')),
     gear: r($('gear')), quit: r($('quit')), back: r($('settingsBack')), login: r($('loginSwitch')),
     settingsQuit: r($('settingsQuit')), madeBy: r($('madeBy')), version: r($('settingsVersion')), stack: r(stackButton), fewer: r($('fewer')),
+    newYear: r($('newYear')), newYearHeading: r($('newYearHeading')), newYearFilm: r($('newYearFilm')),
     screensAll: r($('screensAll')), screensMain: r($('screensMain')), lightLeft: r($('lightLeft')), lightRight: r($('lightRight')), desktopsAll: r($('desktopsAll')), desktopsThis: r($('desktopsThis')),
     firstNotNow: r($('firstNotNow')), firstOpen: r($('firstOpen')), own: r(ownButton), shadeOn: r($('shadeOn')), shadeOff: r($('shadeOff')),
     arcGeometry: ARC, picker: ui.pickerOpen, settings: ui.settingsOpen, time: $('time').textContent,
@@ -871,6 +895,8 @@ function layout() {
       mirroredScenes: sceneButtons.filter(({ b }) => b.classList.contains('mirrored')).map(({ sc }) => sc).join(','),
       more: moreOpen(), stackShown: !stackGroup.classList.contains('gone'), stackTop: filmPage(A.scene, moreOpen()).stack[0] ?? null,
       stackCaption: stackName.textContent, versionText: $('settingsVersion').textContent,
+      newYearHeading: $('newYearHeading').textContent, wallsDimmed: $('walls').classList.contains('dimmed'),
+      wallsOpacity: getComputedStyle($('walls')).opacity,
       mirroredPlants: plantButtons.every(({ b }) => b.classList.contains('mirrored')), desktopsThis: A.desktops === 'thisOne',
       desktopsOffered: !!A.desktopsOffered, first: !A.firstAnswered, ink: inkNow, weather: shownWeather(A.scene),
       scene: A.scene, wall: A.wall, plant: A.plant, ownThumbs: A.ownThumbs, glass: A.glass, live: !!A.live, animation: !!A.animation,

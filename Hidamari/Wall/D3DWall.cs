@@ -46,6 +46,18 @@ sealed class D3DWall : IDisposable
     ID3D11Buffer? treeGrid, treeIndex; ID3D11ShaderResourceView? treeGridView; int treeIndexCount;
     ID3D11Buffer? passConstants;
     readonly List<(TreeMapKey key, ID3D11Texture2D tex, ID3D11RenderTargetView rtv, ID3D11ShaderResourceView view)> treeMaps = new();
+
+    // ---------- Mac update 1.5: the New Year collection ----------
+    /// The four New Year scenes: the shader compiled with WALL_NEWYEAR = 1 (wall.hlsl), made the first time one is
+    /// shown. The other scenes never use it, so they are exactly the code of 1.1.
+    ID3D11PixelShader? psNewYear;
+    /// Sparkles' spots and Frost's signs and lamps, once a frame (nySpotsFragment, 246 × 3 exact floats), and which of the
+    /// spots reach each patch of the wall (nySpotCellsFragment, 96 × 30 × 4 words): Metal's two small compute passes.
+    ID3D11PixelShader? spotsPs, spotCellsPs;
+    ID3D11Texture2D? spotsTex, spotCellsTex;
+    ID3D11RenderTargetView? spotsRtv, spotCellsRtv;
+    ID3D11ShaderResourceView? spotsView, spotCellsView;
+    const int SpotCount = 246, SpotRows = 3, SpotGX = 48, SpotGY = 30;
     /// The window's plant in the wind: the passes that draw it, the plants' pieces, the last few pictures.
     ID3D11VertexShader? rigVs, ficusVs; ID3D11PixelShader? rigPs, ficusPs;
     ID3D11BlendState[]? darkestIn;
@@ -155,6 +167,9 @@ sealed class D3DWall : IDisposable
         }
         if (u.ReadsFrost) o.Add("frost");
         if (u.ReadsTree) { o.Add("tree"); o.Add("treedepth"); }
+        // Mac update 1.5: the Holiday Tree's shadow; the snow's grain and the fir branch
+        if (u.ReadsXmas) o.Add("xmas");
+        if (u.ReadsSnow) { o.Add("snow"); o.Add("fir"); }
         // Mac update 1.4: the window's plant in the wind is drawn from its pieces ("leaves" keeps the drawn pictures)
         if (u.ReadsPlant && u.Leaves != null)
         {
@@ -258,6 +273,58 @@ sealed class D3DWall : IDisposable
 
     // ---------- Mac update 1.4: the passes drawn before the frame ----------
 
+    /// Mac update 1.5: the shader with WALL_NEWYEAR = 1 (the New Year scenes), compiled once, when first needed, with its
+    /// two passes for Sparkles and Frost.
+    string NewYearSource => "#define WALL_NEWYEAR 1\n" + source;
+
+    ID3D11PixelShader NewYearShader()
+    {
+        if (psNewYear != null) return psNewYear;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        psNewYear = Device.CreatePixelShader(ShaderCompiler.Compile(NewYearSource, "wallFragment", "ps_4_0"));
+        Log.Write($"d3d: the New Year scenes' shader compiled in {sw.ElapsedMilliseconds} ms");
+        return psNewYear;
+    }
+
+    /// Sparkles' 246 spots (Frost: 12 signs and 14 lamps) into a 246 × 3 picture of exact floats, then for each of the
+    /// wall's 48 × 30 patches which spots can reach it, into a 96 × 30 picture of 32-bit words. The frame's uniforms
+    /// must be uploaded. Leaves no target set.
+    void Spots()
+    {
+        var c = Context;
+        if (spotsPs == null)
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            spotsPs = Device.CreatePixelShader(ShaderCompiler.Compile(NewYearSource, "nySpotsFragment", "ps_4_0"));
+            spotCellsPs = Device.CreatePixelShader(ShaderCompiler.Compile(NewYearSource, "nySpotCellsFragment", "ps_4_0"));
+            spotsTex = Device.CreateTexture2D(new Texture2DDescription(Format.R32G32B32A32_Float, SpotCount, SpotRows, 1, 1,
+                BindFlags.RenderTarget | BindFlags.ShaderResource));
+            spotCellsTex = Device.CreateTexture2D(new Texture2DDescription(Format.R32G32B32A32_UInt, 2 * SpotGX, SpotGY, 1, 1,
+                BindFlags.RenderTarget | BindFlags.ShaderResource));
+            spotsRtv = Device.CreateRenderTargetView(spotsTex); spotsView = Device.CreateShaderResourceView(spotsTex);
+            spotCellsRtv = Device.CreateRenderTargetView(spotCellsTex); spotCellsView = Device.CreateShaderResourceView(spotCellsTex);
+            Log.Write($"d3d: the New Year spots' passes made in {sw.ElapsedMilliseconds} ms");
+        }
+        UnbindPictures();
+        c.RSSetState(bothSides);
+        c.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+        c.IASetInputLayout(null);
+        c.VSSetShader(vs);
+        c.PSSetConstantBuffer(0, constants);
+        c.OMSetBlendState(null);
+        c.OMSetRenderTargets(spotsRtv!);
+        c.RSSetViewport(new Viewport(0, 0, SpotCount, SpotRows));
+        c.PSSetShader(spotsPs);
+        c.Draw(3, 0);
+        c.OMSetRenderTargets(spotCellsRtv!);
+        c.RSSetViewport(new Viewport(0, 0, 2 * SpotGX, SpotGY));
+        c.PSSetShader(spotCellsPs);
+        c.PSSetShaderResource(9, spotsView!);
+        c.Draw(3, 0);
+        c.PSSetShaderResources(9, new ID3D11ShaderResourceView?[1]!);
+        c.UnsetRenderTargets();
+    }
+
     /// The shader with WALL_MOVING = 1 (the window and the blinds in motion), compiled once, when first needed.
     string MovingSource => "#define WALL_MOVING 1\n" + source;
 
@@ -321,10 +388,11 @@ sealed class D3DWall : IDisposable
         return (tex, Device.CreateRenderTargetView(tex), Device.CreateShaderResourceView(tex));
     }
 
-    /// Nothing a pass draws into may still be bound for reading (Direct3D would refuse the target).
+    /// Nothing a pass draws into may still be bound for reading (Direct3D would refuse the target). Eleven: the New Year
+    /// pictures and the spots are t6–t10 (Mac update 1.5).
     void UnbindPictures()
     {
-        var none = new ID3D11ShaderResourceView?[6];
+        var none = new ID3D11ShaderResourceView?[11];
         Context.PSSetShaderResources(0, none!);
         Context.VSSetShaderResources(0, new ID3D11ShaderResourceView?[2]!);
     }
@@ -506,10 +574,12 @@ sealed class D3DWall : IDisposable
 
     // ---------- drawing ----------
 
-    /// Groups of four floats in wall.hlsl's WallUniforms (Mac update 1.4: twelve, the new scenes' numbers last).
-    const int BlockGroups = 12;
+    /// Groups of four floats in wall.hlsl's WallUniforms (Mac update 1.4: twelve, the new scenes' numbers last; Mac update
+    /// 1.5: fourteen, the moon and the Holiday Tree's place, read only by the New Year shader).
+    const int BlockGroups = 14;
 
-    /// The uniform block of wall.hlsl (WallUniforms): twelve groups of four 32-bit floats.
+    /// The uniform block of wall.hlsl (WallUniforms): fourteen groups of four 32-bit floats. The old shaders declare
+    /// twelve and read the same first twelve.
     static float[] Block(WallUniformValues u, int ox, int oy)
     {
         float F(double x) => (float)x;
@@ -526,7 +596,9 @@ sealed class D3DWall : IDisposable
             F(u.Amb[0]), F(u.Amb[1]), F(u.Amb[2]), u.Layers,
             u.Weather, F(u.T), F(u.Wind), F(u.WindLeaves),
             u.Mirror ? 1 : 0, ox, oy, 0,
-            F(u.PhaseDay), F(u.GlassNight), F(u.Rainbow), 0,
+            F(u.PhaseDay), F(u.GlassNight), F(u.Rainbow), F(u.SunDegrees),
+            F(u.Moon[0]), F(u.Moon[1]), F(u.Moon[2]), F(u.Morning),
+            F(u.XmasRect[0]), F(u.XmasRect[1]), F(u.XmasRect[2]), F(u.XmasRect[3]),
         };
     }
 
@@ -577,39 +649,50 @@ sealed class D3DWall : IDisposable
             treeMap = TreeMap(tk);
         }
         var first = mixingNow ? from! : u;
+        // Mac update 1.5: the New Year pictures, for each motion's frame
+        ID3D11ShaderResourceView Pic(bool reads, string name) => reads ? Picture(name) : blank;
 
         var c = Context;
-        c.OMSetRenderTargets(target);
-        c.RSSetViewport(new Viewport(ox, oy, (float)u.Res[0], (float)u.Res[1]));
-        c.RSSetState(bothSides);
-        c.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
-        c.IASetInputLayout(null);
-        c.VSSetShader(vs);
-        c.PSSetShader(first.Moving ? MovingShader() : ps);
-        c.PSSetConstantBuffer(0, constants);
-        c.PSSetShaderResource(0, crown0);
-        c.PSSetShaderResource(1, crown1);
-        c.PSSetShaderResource(2, mixingNow ? fromPlant : plant);
-        c.PSSetShaderResource(3, frost);
-        c.PSSetShaderResource(4, tree);
-        c.PSSetShaderResource(5, mixingNow ? fromTreeMap : treeMap);
-        c.PSSetSampler(0, repeat);
-        c.PSSetSampler(1, clamp);
-        c.PSSetSampler(2, mirror);
-        c.OMSetBlendState(null);
-        Upload(Block(first, ox, oy));
-        c.Draw(3, 0);
-        if (mixingNow)
+        void Draw(WallUniformValues v, ID3D11ShaderResourceView plantView, ID3D11ShaderResourceView treeMapView, float? share)
         {
-            float a = (float)Math.Max(0, mix);
-            c.PSSetShader(u.Moving ? MovingShader() : ps);
-            c.PSSetShaderResource(2, plant);
-            c.PSSetShaderResource(5, treeMap);
-            c.OMSetBlendState(mixing, new Color4(a, a, a, a));
-            Upload(Block(u, ox, oy));
+            Upload(Block(v, ox, oy));
+            // Sparkles and Frost: their spots, signs and lamps first, into the pictures the frame reads (Metal's
+            // nySpotsKernel and nySpotCellsKernel)
+            if (v.ReadsSpots) Spots();
+            c.OMSetRenderTargets(target);
+            c.RSSetViewport(new Viewport(ox, oy, (float)u.Res[0], (float)u.Res[1]));
+            c.RSSetState(bothSides);
+            c.IASetPrimitiveTopology(PrimitiveTopology.TriangleList);
+            c.IASetInputLayout(null);
+            c.VSSetShader(vs);
+            c.PSSetShader(v.IsNewYear ? NewYearShader() : v.Moving ? MovingShader() : ps);
+            c.PSSetConstantBuffer(0, constants);
+            c.PSSetShaderResource(0, crown0);
+            c.PSSetShaderResource(1, crown1);
+            c.PSSetShaderResource(2, plantView);
+            c.PSSetShaderResource(3, frost);
+            c.PSSetShaderResource(4, tree);
+            c.PSSetShaderResource(5, treeMapView);
+            if (v.IsNewYear)
+            {
+                c.PSSetShaderResource(6, Pic(v.ReadsXmas, "xmas"));
+                c.PSSetShaderResource(7, Pic(v.ReadsSnow, "snow"));
+                c.PSSetShaderResource(8, Pic(v.ReadsSnow, "fir"));
+                // the spots only for Sparkles and Frost; for the others nothing (a picture of another kind is not bound
+                // where the shader reads exact numbers)
+                if (v.ReadsSpots) c.PSSetShaderResources(9, new[] { spotsView!, spotCellsView! });
+                else c.PSSetShaderResources(9, new ID3D11ShaderResourceView?[2]!);
+            }
+            c.PSSetSampler(0, repeat);
+            c.PSSetSampler(1, clamp);
+            c.PSSetSampler(2, mirror);
+            if (share is float a) c.OMSetBlendState(mixing, new Color4(a, a, a, a));
+            else c.OMSetBlendState(null);
             c.Draw(3, 0);
             c.OMSetBlendState(null);
         }
+        Draw(first, mixingNow ? fromPlant : plant, mixingNow ? fromTreeMap : treeMap, null);
+        if (mixingNow) Draw(u, plant, treeMap, (float)Math.Max(0, mix));
         c.UnsetRenderTargets();
     }
 
@@ -703,6 +786,8 @@ sealed class D3DWall : IDisposable
             foreach (var m in treeMaps) { m.view.Dispose(); m.rtv.Dispose(); m.tex.Dispose(); }
             foreach (var m in posed) { m.view.Dispose(); m.rtv.Dispose(); m.tex.Dispose(); }
             treeMaps.Clear(); posed.Clear();
+            foreach (var d in new IDisposable?[] { psNewYear, spotsPs, spotCellsPs, spotsView, spotsRtv, spotsTex, spotCellsView, spotCellsRtv, spotCellsTex })
+                d?.Dispose();
             foreach (var d in new IDisposable?[] { mirror, pieceSampler, psMoving, treeVs, treePs, multiply, treeGridView, treeGrid, treeIndex,
                                                     passConstants, rigVs, rigPs, ficusVs, ficusPs, shapesView, shapes, profileView, profile })
                 d?.Dispose();

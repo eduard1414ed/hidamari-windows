@@ -26,6 +26,9 @@ sealed class App : ApplicationContext
     /// The support window after an update (the Mac's update 1.4).
     readonly SupportWindow support;
     readonly System.Windows.Forms.Timer supportSoon = new() { Interval = 1500 };
+    /// The usage counter (Windows 1.2.0): a look every hour whether this day is counted yet (UsagePing).
+    readonly System.Windows.Forms.Timer pingLook = new() { Interval = 60 * 60 * 1000 };
+    UsagePing? ping;
     readonly Surroundings around;
     readonly System.Windows.Forms.Timer saveSoon = new() { Interval = 400 };
     readonly System.Windows.Forms.Timer thumbsSoon = new() { Interval = 500 };
@@ -73,6 +76,8 @@ sealed class App : ApplicationContext
         engine = new Engine(policy, Path.Combine(Log.Folder, "web"));
         if (checkFolder != null) Engine.PageTimeout = TimeSpan.FromSeconds(120);
         settings = Settings.Load(out firstLaunch);
+        // the usage counter's mark of a new installation goes with the first ping that goes through (UsagePing)
+        if (firstLaunch) { settings.PingFirstPending = true; settings.Save(); }
         // HIDAMARI_RENDERER=web (or direct3d) at the start is remembered, as on the Mac (RendererChoice)
         if (Environment.GetEnvironmentVariable("HIDAMARI_RENDERER") is { } asked && Hidamari.Settings.Renderers.Contains(asked) && asked != settings.Renderer)
         {
@@ -143,6 +148,12 @@ sealed class App : ApplicationContext
             supportSoon.Tick += (_, _) => { supportSoon.Stop(); if (!stopping) _ = support.Show("after an update"); };
             supportSoon.Start();
         }
+        // once a day, the usage counter (Windows 1.2.0): at the start, and a look every hour for a new day or a ping that
+        // did not go through
+        ping = new UsagePing(settings, () => { saveSoon.Stop(); saveSoon.Start(); }, checkFolder != null);
+        ui.Post(_ => { if (!stopping) _ = ping.Maybe("start"); }, null);
+        pingLook.Tick += (_, _) => { if (!stopping) _ = ping.Maybe("the hourly look"); };
+        pingLook.Start();
     }
 
     /// Direct3D unless the web engine was asked for; the web engine when Direct3D cannot draw on this machine.
@@ -722,7 +733,7 @@ sealed class App : ApplicationContext
             case "scene":
             {
                 int sc = v.GetInt32();
-                // the scene's number (Settings.SceneNumbers: 0–4, 6–8), not its place in the film
+                // the scene's number (Settings.SceneNumbers: 0–4, 6–12), not its place in the film
                 if (Hidamari.Settings.SceneIndex(sc) < 0 || sc == settings.Scene) return;
                 settings.Scene = sc;
                 Changed($"scene {Hidamari.Settings.SceneName(sc)}");
@@ -906,7 +917,10 @@ sealed class App : ApplicationContext
 
     // ---------- the own wall's small pictures ----------
 
+    /// Mac update 1.5 adds the Holiday Tree and Sparkles (Snow and Frost show the app's own pictures on every wall): an own
+    /// wall from 1.1 lacks them, so they are drawn at the first start, as 1.1 did for its four new scenes.
     static readonly string[] ThumbNames = { "dapples", "blinds", "water", "prism", "moon-gate", "tree", "glass-blocks",
+        "holiday-tree", "sparkles",
         "window-0", "window-2", "window-5", "plant-0", "plant-2", "plant-5" };
 
     /// Every small picture of the own wall is on disk.
@@ -1318,7 +1332,7 @@ sealed class App : ApplicationContext
         Log.Write($"stopping: {why}");
         try { measure.Write("at quit"); } catch { }
         stopping = true;
-        foreach (var t in new[] { tick, screensSoon, lookSoon, retry, measureTimer, firstMeasure, thumbsSoon, motionLook, supportSoon }) t.Stop();
+        foreach (var t in new[] { tick, screensSoon, lookSoon, retry, measureTimer, firstMeasure, thumbsSoon, motionLook, supportSoon, pingLook }) t.Stop();
         try { animator?.End(); } catch (Exception e) { Log.Write($"animation: {e.Message}"); }
         if (saveSoon.Enabled) { saveSoon.Stop(); settings.Save(); }
         foreach (var w in waits) w.Unregister(null);

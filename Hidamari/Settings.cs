@@ -15,7 +15,9 @@ sealed class Settings
     public static string FilePath => Path.Combine(Log.Folder, "settings.json");
 
     /// The scene's number (SceneNumbers): 0 dapples, 1 window, 2 blinds, 3 water, and update 1.4's 4 prism, 6 moon gate,
-    /// 7 tree, 8 glass blocks (5 kept free, as on the Mac). The files of 1.0 hold 0–3 and read as before.
+    /// 7 tree, 8 glass blocks (5 kept free, as on the Mac), and the New Year collection of Mac update 1.5: 9 holiday
+    /// tree, 10 sparkles, 11 snow, 12 frost. The files of 1.0 hold 0–3 and read as before; a number this version does not
+    /// know reads as Dapples (Mac update 1.5).
     public int Scene = 0;
     /// 0–5 an approved wall, -1 the own wall
     public int Wall = 0;
@@ -56,10 +58,15 @@ sealed class Settings
     /// The version the support window was last shown for, or quietly remembered at the very first installation
     /// (SupportPrompt). Not in the files of 1.0: missing means an update from a version before the window.
     public string? SupportShownVersion;
+    /// The usage counter (Windows 1.2.0, UsagePing): the day (yyyy-MM-dd, the computer's own day) the last ping went
+    /// through, and whether the first launch's ping (with ?first=1) is still to go. Not in older files: missing means
+    /// no ping yet and not a new installation (an update keeps its file).
+    public string? PingDay;
+    public bool PingFirstPending;
 
     /// The scenes' numbers in the card's film order, the Mac's Scene: Strings.Scenes is in this order, so its index is
-    /// not the number once 4–8 exist (Scene.index on the Mac).
-    public static readonly int[] SceneNumbers = { 0, 1, 2, 3, 4, 6, 7, 8 };
+    /// not the number once 4–8 exist (Scene.index on the Mac). The New Year collection (9–12) last, in its own row.
+    public static readonly int[] SceneNumbers = Scenes.All;
     /// The scene's place in the film (and in Strings.Scenes), -1 for a number that is no scene.
     public static int SceneIndex(int scene) => Array.IndexOf(SceneNumbers, scene);
     /// The scene's name for the journal.
@@ -114,7 +121,13 @@ sealed class Settings
             problems.Add($"{key} not valid ({n.ToJsonString()})");
             return null;
         }
-        s.Scene = Get("scene", n => (int?)n.GetValue<int>(), v => SceneIndex(v) >= 0) ?? s.Scene;
+        // a scene this version does not know (a later version's, or a New Year scene once the collection is gone): Dapples,
+        // quietly, as on the Mac since update 1.5; the file is not broken for that
+        int? savedScene = null;
+        try { savedScene = obj["scene"]?.GetValue<int>(); } catch { }
+        if (savedScene is int unknown && SceneIndex(unknown) < 0)
+            Log.Write($"settings: scene {unknown} is not one this version knows, so Dapples is shown");
+        else s.Scene = Get("scene", n => (int?)n.GetValue<int>(), v => SceneIndex(v) >= 0) ?? s.Scene;
         s.Wall = Get("wall", n => (int?)n.GetValue<int>(), v => v is >= -1 and <= 5) ?? s.Wall;
         s.Plant = Get("plant", n => (int?)n.GetValue<int>(), v => PlantChoices.Contains(v)) ?? s.Plant;
         s.FollowsSun = Get("followsSun", n => (bool?)n.GetValue<bool>()) ?? s.FollowsSun;
@@ -130,6 +143,15 @@ sealed class Settings
         if (obj.ContainsKey("chosenPlace")) s.ChosenPlace = ReadPlace(obj["chosenPlace"], "chosenPlace", problems);
         if (obj.ContainsKey("autoPlace")) s.AutoPlace = ReadPlace(obj["autoPlace"], "autoPlace", problems);
         if (s.PlaceMode == "chosen" && s.ChosenPlace == null) s.PlaceMode = "automatic";
+        if (obj["pingDay"] is JsonNode pd)
+        {
+            try { var d = pd.GetValue<string>(); if (DateOnly.TryParseExact(d, "yyyy-MM-dd", out _)) s.PingDay = d; }
+            catch { }
+        }
+        if (obj["pingFirstPending"] is JsonNode pf)
+        {
+            try { s.PingFirstPending = pf.GetValue<bool>(); } catch { }
+        }
         if (obj["supportShownVersion"] is JsonNode sv)
         {
             try { s.SupportShownVersion = sv.GetValue<string>(); }
@@ -188,6 +210,7 @@ sealed class Settings
                 ["chosenPlace"] = ChosenPlace?.ForPage(), ["autoPlace"] = AutoPlace?.ForPage(),
                 ["firstLaunchAnswered"] = FirstLaunchAnswered,
                 ["supportShownVersion"] = SupportShownVersion,
+                ["pingDay"] = PingDay, ["pingFirstPending"] = PingFirstPending,
             }, new JsonSerializerOptions { WriteIndented = true });
             var temp = FilePath + ".new";
             File.WriteAllText(temp, json);

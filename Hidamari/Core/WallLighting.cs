@@ -87,19 +87,31 @@ public sealed record WallUniformValues
     /// The Tree (Mac update 1.4): its shadow under this sun is drawn first, from these.
     public TreeMapKey? Tree;
     public PlantPicture Plant;
-    /// Height of the sun in degrees (what komorebi.render() resolves with).
+    /// Height of the sun in degrees (what komorebi.render() resolves with); the shader's uSunDeg (Mac update 1.5).
     public double SunDegrees;
+    /// Mac update 1.5, the New Year collection: uMoon (Frost's moon: across −1…1, height in degrees, strength), uMorning
+    /// (after solar midnight: the town's lights go out before dawn), uXmasRect (where the Holiday Tree's picture lies on
+    /// the wall, metres).
+    public double[] Moon = { 0, 0, 0 };
+    public double Morning;
+    public double[] XmasRect = WallLighting.XmasRect;
 
     /// The pictures this frame reads, so the others need not be in memory.
     public bool ReadsCrowns => Scene == 0;
     public bool ReadsPlant => Scene == 1 || Scene == 2 || Scene == 6;
     public bool ReadsTree => Scene == 7;
     public bool ReadsFrost => Weather == 2;
+    public bool ReadsXmas => Scene == 9;      // Mac update 1.5: the Holiday Tree's picture
+    public bool ReadsSnow => Scene == 11;     // the snow's grain and the fir branch
+    /// Mac update 1.5: the New Year scenes are drawn by their own shader (WALL_NEWYEAR in wall.hlsl).
+    public bool IsNewYear => Scene is >= 9 and <= 12;
+    /// Sparkles and Frost: their spots, signs and lamps are worked out once a frame first (nySpotsFragment).
+    public bool ReadsSpots => Scene is 10 or 12;
 
     /// All numbers in the shader's order, for the comparison with the Mac.
     public double[] All => Res.Concat(new[] { WallH, Tex, Src, Corner, Phase, Calm }).Concat(Depth).Append(WT).Concat(PlantRect)
         .Concat(L1).Append(Rough).Concat(C1).Append(FrostBottom).Concat(Win1).Concat(WallLin).Append(Scene).Concat(Amb)
-        .Append(Layers).Append(Weather).Concat(new[] { PhaseDay, GlassNight, Rainbow }).ToArray();
+        .Append(Layers).Append(Weather).Concat(new[] { PhaseDay, GlassNight, Rainbow }).Concat(Moon).Append(Morning).Concat(XmasRect).ToArray();
 }
 
 /// What the window's plant is posed for in motion (Mac update 1.4, design/window-motion): the plant (0 ficus, 2 hanging
@@ -140,6 +152,10 @@ public static class WallLighting
     static readonly (bool top, double x)[] Plants = { (false, 0), (true, 0.42), (false, 0), (true, 0.10), (false, 0) };
     public const double FrostBottom = -1.0;                            // FROST_BOTTOM
     public const double TextureSize = 1024.0;                          // SIZE in initGL()
+    /// Mac update 1.5: where the Holiday Tree's picture lies on the wall, metres (the sketch's uXmasRect).
+    public static readonly double[] XmasRect = { -0.68, -0.50, 0.07, 0.50 };
+    /// Mac update 1.5: Snow and Frost have a colour of their own instead of the wall (the sketch's SNOW).
+    public static readonly WallColor.Wall Snow = new(new[] { 0.66, 0.66, 0.70 }, new[] { 0.30, 0.37, 0.46 });
 
     // ---------- sun and moon (sky()) ----------
 
@@ -175,15 +191,17 @@ public static class WallLighting
     static double Smooth(double a, double b, double x) => WallColor.Smooth(a, b, x);
     static double[] Mix3(double[] a, double[] b, double t) => WallColor.Mix3(a, b, t);
 
-    /// currentWall(): the approved wall or the own wall.
+    /// currentWall(): the approved wall or the own wall; Snow and Frost their own colour (Mac update 1.5).
     public static WallColor.Wall CurrentWall(WallFrameInput f) =>
-        f.Wall >= 0 ? WallColor.Approved(Math.Min(f.Wall, WallColor.Walls.Length - 1)) : WallColor.Own(f.Custom);
+        f.Scene is 11 or 12 ? Snow
+        : f.Wall >= 0 ? WallColor.Approved(Math.Min(f.Wall, WallColor.Walls.Length - 1)) : WallColor.Own(f.Custom);
 
-    /// state.plant: blinds always have the palm, Moon Gate and Glass Blocks none, the other scenes the window scene's plant.
-    public static int Plant(WallFrameInput f) => f.Scene == 2 ? 5 : f.Scene == 8 || f.Scene == 6 ? 0 : f.WinPlant;
+    /// state.plant: blinds always have the palm, Moon Gate, Glass Blocks and the New Year scenes none, the other scenes
+    /// the window scene's plant.
+    public static int Plant(WallFrameInput f) => f.Scene == 2 ? 5 : f.Scene >= 8 || f.Scene == 6 ? 0 : f.WinPlant;
 
-    /// The scenes lit straight by the sun, without a window (the sketch's isSun()).
-    public static bool IsSun(int scene) => scene is 0 or 3 or 4 or 5 or 7;
+    /// The scenes lit straight by the sun, without a window (the sketch's isSun()); Mac update 1.5: Sparkles, Snow, Frost.
+    public static bool IsSun(int scene) => scene is 0 or 3 or 4 or 5 or 7 or 10 or 11 or 12;
 
     // ---------- aim() ----------
 
@@ -194,7 +212,7 @@ public static class WallLighting
         var plant = Plant(f);
         if (IsSun(f.Scene))
         {
-            double el0 = Clamp(alt, 2 * Rad, 70 * Rad), az = -h * 52 * Rad;
+            double el0 = Clamp(alt, 2 * Rad, (f.Scene == 11 ? 22 : 70) * Rad), az = -h * 52 * Rad;   // snow: the low winter sun all day
             return new Aim(new[] { Math.Cos(el0) * Math.Sin(az), Math.Sin(el0), Math.Cos(el0) * Math.Cos(az) }, new double[] { 0, 0, 0, 0 }, null);
         }
         double S = wallW / 1.52, a = Clamp(alt / Rad, 0, 70);
@@ -203,6 +221,17 @@ public static class WallLighting
         double phi = (win1 ? 36 + 8 * (h + 1) / 2 : rw ? 30 + 28 * (h + 1) / 2 : 34 + 12 * (h + 1) / 2) * Rad;
         double el = (win1 ? 6 + 0.15 * a : rw ? 3 + 0.10 * a : 5 + 0.22 * a) * Rad;
         var dir = new[] { -Math.Cos(el) * Math.Sin(phi), Math.Sin(el), Math.Cos(el) * Math.Cos(phi) };
+        if (f.Scene == 9)
+        {
+            // Holiday Tree (Mac update 1.5): light through a gap between two curtains. The left curtain and the tree stay
+            // put (the light only leans a little), so the horse is always in the light. The right curtain's shadow moves:
+            // a narrow slit at sunrise, the whole right part of the wall in sun at midday, a slit again towards evening.
+            // At night the moon does the same on its way back.
+            double phi9 = (37 - 3 * h) * Rad, el9 = (5 + 0.2 * a) * Rad;
+            var open = Math.Pow(Math.Cos(Clamp(h, -1, 1) * Math.PI / 2), 1.4);
+            return new Aim(new[] { -Math.Cos(el9) * Math.Sin(phi9), Math.Sin(el9), Math.Cos(el9) * Math.Cos(phi9) },
+                new[] { 0.44 * S, -3, (1.0 + 3.2 * open) * S, 3 }, null);
+        }
         double[] Photo(double[] win, double bottom, double top, double tall, double left = 0)
         {
             var P = Plants[plant - 1];
@@ -237,7 +266,8 @@ public static class WallLighting
     // ---------- lighting() ----------
 
     public readonly record struct Light(double[] Amb, double Deg, double[] L1, double[] Win1, double[] PlantR, double[] C1, double Src,
-        double Rainbow, double Phase, double GlassNight);   // the last three: Mac update 1.4
+        double Rainbow, double Phase, double GlassNight,    // these three: Mac update 1.4
+        double[] Moon, double Morning);                     // Mac update 1.5
 
     public static Light Lighting(WallFrameInput f, double wallW)
     {
@@ -270,8 +300,13 @@ public static class WallLighting
         var col = Enumerable.Range(0, 3).Select(i => mixed[i] * thin * dim * tint[i] * (0.72 + 0.28 * Math.Max(0.42, A.Dir[2]))).ToArray();
         var rainbow = Smooth(0, 4, deg) * (1 - c) * (wx == 0 ? 1 : 0.15);
         var src = IsSun(f.Scene) ? 1 + 1.1 * c : 1.6 * (1 + 2.5 * c) * new[] { 1, 1.25, 1.15 }[wx];
+        // Frost shows the moon itself (Mac update 1.5): every night it walks like a full moon, rising in the east (left)
+        // at dusk, highest at midnight, setting in the west (right) at dawn
+        const double tau = 2 * Math.PI;
+        var nt = Clamp(((s.H - H0) % tau + tau) % tau / (tau - 2 * H0), 0, 1);
+        var moon = new[] { hemi * (2 * nt - 1), 36 * Math.Sin(Math.PI * nt), 1 };
         return new Light(amb, deg, A.Dir, A.Win, A.PlantR ?? new double[] { 0, 0, 1, 1 }, col, src,
-            rainbow, Clamp(h, -1, 1), 1 - Smooth(-6, 3, deg));
+            rainbow, Clamp(h, -1, 1), 1 - Smooth(-6, 3, deg), moon, s.H < 0 ? 1 : 0);
     }
 
     // ---------- draw() ----------
@@ -297,7 +332,7 @@ public static class WallLighting
             WT = f.Motion.Moving && f.Motion.Wt >= 0 && wx == 1 ? f.Motion.Wt : f.Minutes * (wx == 2 ? 0.11 : 1.0 / 25),
             PlantRect = L.PlantR, L1 = L.L1, Rough = f.Custom.Rough, C1 = L.C1, FrostBottom = FrostBottom,
             Win1 = L.Win1, WallLin = CurrentWall(f).Lin, Scene = f.Scene, Amb = L.Amb,
-            Layers = f.Scene == 8 ? 0 : plant == 2 ? Plant2Layers : f.Scene == 1 || plant != 0 ? 3 : 1, Weather = wx,
+            Layers = f.Scene >= 8 ? 0 : plant == 2 ? Plant2Layers : f.Scene == 1 || plant != 0 ? 3 : 1, Weather = wx,
             T = f.Motion.T, Wind = f.Motion.Wind, WindLeaves = f.Motion.WindLeaves, Mirror = f.Mirror,
             Moving = windowMoves,
             Leaves = windowMoves ? new LeafPose(f.Scene == 2 ? 5 : f.WinPlant, f.Scene, f.Motion.WindMs, f.Motion.LeafT) : null,
@@ -306,6 +341,7 @@ public static class WallLighting
             Plant = f.Scene == 6 ? PlantPicture.Vase : plant == 2 ? PlantPicture.Photo2 : plant == 5 ? PlantPicture.Photo5
                 : f.Scene == 1 ? PlantPicture.Ficus : PlantPicture.Monstera,
             SunDegrees = L.Deg,
+            Moon = L.Moon, Morning = L.Morning,
         };
     }
 
@@ -318,12 +354,23 @@ public static class WallLighting
 }
 
 /// The scenes by number, as the Mac's Scene (WallpaperState.swift) has them. Saved settings hold these numbers, so a
-/// setting of an older version reads as it did; 5 is kept free for the lawn, which Ed put off.
+/// setting of an older version reads as it did; 5 is kept free for the lawn, which Ed put off. A number the app does
+/// not know reads as Dapples (Mac update 1.5: the update that takes the New Year collection away leaves those who chose
+/// one of its scenes on Dapples, Ed, 4 December 2026).
 public static class Scenes
 {
     /// Every scene in the order of the panel's film (Mac update 1.4): dapples, window, blinds, water, prism, moon gate,
-    /// tree, glass blocks.
-    public static readonly int[] All = { 0, 1, 2, 3, 4, 6, 7, 8 };
+    /// tree, glass blocks; then the New Year collection in its own row (Mac update 1.5): holiday tree, sparkles, snow,
+    /// frost.
+    public static readonly int[] All = { 0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12 };
+
+    /// Mac update 1.5: the limited New Year series, in its own row under the film's first row (Ed, 4 December 2026).
+    public static readonly int[] NewYear = { 9, 10, 11, 12 };
+    public static bool IsNewYear(int scene) => Array.IndexOf(NewYear, scene) >= 0;
+
+    /// Snow and Frost draw their own wall, snow or glass, whatever wall is chosen: the card's wall colours are dimmed
+    /// then and cannot be clicked, and the chosen wall is kept for the other scenes (Ed, 4 December 2026).
+    public static bool OwnsItsWall(int scene) => scene is 11 or 12;
 
     /// A number a scene has (Scene(rawValue:) != nil on the Mac); any other number reads as the dapples there.
     public static bool IsKnown(int scene) => Array.IndexOf(All, scene) >= 0;
@@ -333,8 +380,9 @@ public static class Scenes
 
     /// Light from (Mac update 1.3, Ed, 20 November 2026): only the scenes with a window are mirrored when the window is
     /// asked to be on the right; with Mac update 1.4 also Moon Gate, Glass Blocks and the Tree, not the Prism (Ed,
-    /// 25 November 2026). Every new scene: ask Ed whether it mirrors.
-    public static bool Mirrors(int scene) => scene is 1 or 2 or 6 or 7 or 8;
+    /// 25 November 2026); with Mac update 1.5 the Holiday Tree and Snow, not Sparkles and Frost (Ed, 4 December 2026).
+    /// Every new scene: ask Ed whether it mirrors.
+    public static bool Mirrors(int scene) => scene is 1 or 2 or 6 or 7 or 8 or 9 or 11;
 
     /// Only the window scene lets you choose the plant.
     public static bool HasPlantChoice(int scene) => scene == 1;

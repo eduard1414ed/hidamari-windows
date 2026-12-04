@@ -54,6 +54,26 @@ jobs:
           path: results-linux
           retention-days: 5
 
+  # Windows 1.2 (stage 7): every shader of wall.hlsl compiled as the app does it; the old scenes' shaders must be the
+  # same bytes as 1.1.1's (ci/shaders.ps1). Runs with "[compile]" too: a Mac cannot compile HLSL.
+  shaders:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Compile the shaders
+        shell: pwsh
+        run: ci/shaders.ps1 results-shaders windows-stage-6.1
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: shaders
+          path: results-shaders
+          retention-days: 5
+
   # the package for the Store: one bundle of x64 and arm64, not signed (the Store signs it); and a newer one, only for
   # the check of an update over the running app
   package:

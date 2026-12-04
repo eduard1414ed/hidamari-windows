@@ -41,6 +41,11 @@
 //     PS t0 rigPhoto, t1 rigIds (Texture2D<uint4>, R8G8_UINT, Load), s0 sRig
 //   ficusVertex / ficusFragment (only with WALL_MOVING 1):
 //     VS t0 ficusShapes (Buffer<float>, 8 floats per instance); PS t0 ficusProfile (Buffer<float>, 257 floats)
+//   wallFragment with WALL_NEWYEAR 1 (Mac update 1.5), also:
+//     PS b0  WallUniforms with 14 float4 (moonMorning, xmasRect)
+//     PS t6 uXmas, t7 uSnow, t8 uFir, t9 uSpots (Texture2D<float4>, 246 × 3, Load), t10 uSpotCells (Texture2D<uint4>, 96 × 30, Load)
+//   nySpotsFragment (WALL_NEWYEAR 1, drawn with wallVertex into a 246 × 3 R32G32B32A32_FLOAT picture): PS b0 WallUniforms
+//   nySpotCellsFragment (WALL_NEWYEAR 1, into a 96 × 30 R32G32B32A32_UINT picture): PS b0 WallUniforms, t9 uSpots
 
 // Mac update 1.4 (design/window-motion): the window and the blinds while they move are drawn by a shader of their own,
 // this file compiled with WALL_MOVING = 1 (the sketch's uMoving; the app prepends "#define WALL_MOVING 1"). Everything
@@ -48,6 +53,23 @@
 // picture is exactly that of 1.4.
 #ifndef WALL_MOVING
 #define WALL_MOVING 0
+#endif
+// Mac update 1.5: the New Year collection of the approved sketch design/new-year/new-year.html, as wall.metal has it
+// (design/new-year/ny_shader.glsl and the replacements in its build.py, one to one): 9 Holiday Tree, 10 Sparkles,
+// 11 Snow, 12 Frost. On Windows the four are drawn by a shader of their own, this file compiled with WALL_NEWYEAR = 1
+// (the app prepends "#define WALL_NEWYEAR 1"), the way the moving window has WALL_MOVING. Everything of it is inside
+// #if WALL_NEWYEAR, so the still shader is, once preprocessed, exactly the code of Windows 1.1 and every old scene's
+// picture stays exactly as it was. (The Mac keeps the four in its still library and only Sparkles and Frost in a
+// library of their own, WALL_SPOTS; here the old scenes' shader is not even compiled anew.)
+//
+// Sparkles and Frost are drawn as the Mac's WALL_SPOTS library draws them (the Mac draws them only that way): what is
+// the same for every pixel of a frame (Sparkles' 246 spots, Frost's 12 signs and 14 street lamps) is worked out once a
+// frame, and so is, for each of 48 × 30 patches of the wall, which of Sparkles' spots can reach it. Metal does that in
+// two compute kernels (nySpotsKernel, nySpotCellsKernel); Direct3D 10's pixel shaders have none, so here they are two
+// small pictures drawn first (nySpotsFragment, nySpotCellsFragment): the same formulas, one pixel per number.
+// Metal's ctz() (shader model 5's firstbitlow) is lowBit() here, the same bit.
+#ifndef WALL_NEWYEAR
+#define WALL_NEWYEAR 0
 #endif
 
 cbuffer WallUniforms : register(b0)
@@ -63,7 +85,11 @@ cbuffer WallUniforms : register(b0)
     float4 ambLayers;           // uAmb.xyz, uLayers
     float4 weatherMotion;       // uWeather, uT, uWind, uWindLeaves
     float4 mirrorOrigin;        // uMirror, the frame's corner in the target (x, y pixels), unused
-    float4 newScenes;           // uPhaseDay, uGlassNight, uRainbow (Mac update 1.4), unused
+    float4 newScenes;           // uPhaseDay, uGlassNight, uRainbow (Mac update 1.4), uSunDeg (Mac update 1.5)
+#if WALL_NEWYEAR
+    float4 moonMorning;         // uMoon.xyz, uMorning (Mac update 1.5)
+    float4 xmasRect;            // uXmasRect (Mac update 1.5)
+#endif
 };
 
 Texture2D uM0 : register(t0);
@@ -83,6 +109,14 @@ static float3 uL1, uC1; static float4 uWin1; static float3 uWall, uAmb; static f
 static float uFrostBottom;
 static float uT, uWind, uWindLeaves;    // live motion: seconds, and wind strength 0..1 (0 = the approved still picture)
 static float uPhaseDay, uGlassNight, uRainbow;    // Mac update 1.4
+#if WALL_NEWYEAR
+Texture2D uXmas : register(t6);                // the Holiday Tree's shadow (white = light), clamped
+Texture2D uSnow : register(t7);                // the snow's grain from Ed's photo, repeated without mirroring (wrap)
+Texture2D uFir : register(t8);                 // the fir branch seen from above, clamped
+Texture2D<float4> uSpots : register(t9);       // Sparkles' spots, Frost's signs and lamps, this frame (nySpotsFragment)
+Texture2D<uint4> uSpotCells : register(t10);   // which of Sparkles' spots reach each patch (nySpotCellsFragment)
+static float uSunDeg; static float3 uMoon; static float uMorning; static float4 uXmasRect;   // Mac update 1.5
+#endif
 
 static const float SUN_R = 0.00465;    // angular radius of the sun disc
 #define N 24
@@ -433,6 +467,15 @@ float windowMaskMoving(float2 w, float4 win){
   return frame;
 }
 #endif
+#if WALL_NEWYEAR
+// Mac update 1.5, Holiday Tree: the sketch's windowMask() for uScene 9, a gap between two curtains, full height,
+// soft-edged. A function of its own with a loop of its own in room(), as in wall.metal.
+float curtainMask(float2 w, float4 win){
+  float gap = smoothstep(win.x - 0.05, win.x + 0.05, w.x) * smoothstep(win.z + 0.05, win.z - 0.05, w.x);
+  float folds = 0.035 + 0.035 * (0.5 + 0.5 * sin(w.x * 60.0 + 1.3 * sin(w.x * 13.0)));   // the curtains let a little through
+  return max(gap, folds);
+}
+#endif
 float3 hue(float h){ return clamp(abs(frac(h + float3(0.0, 2.0/3.0, 1.0/3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0); }
 // Glass blocks, after Ed's references: every block is a thick block of fluted glass. The flutes are straight little
 // lenses, each focusing the sun into a fine bright line with a thin dark seam beside it. The glass inside is not even
@@ -528,6 +571,14 @@ float3 room(float2 p, float3 s, float4 win, float rot, inout float3 gGlass){
   }
   }
 #else
+#if WALL_NEWYEAR
+  if (uScene == 9)                                               // Mac update 1.5, Holiday Tree: the gap in the curtains
+  for (int i9 = 0; i9 < N; i9++){ float2 e = disc(i9, rot);
+    float3 d = normalize(s + (a * e.x + b * e.y) * Rw);
+    float t = D / max(-d.x, 1e-3);
+    sw += curtainMask(float2(t * d.z, p.y + t * d.y), win); }
+  else
+#endif
   for (int i = 0; i < N; i++){ float2 e = disc(i, rot);
     float3 d = normalize(s + (a * e.x + b * e.y) * Rw);
     float t = D / max(-d.x, 1e-3);
@@ -705,6 +756,410 @@ float caustic(float2 p, float3 s, float reach){
   return 1.0 / sqrt(det * det + 0.03 + uCalm);
 }
 
+#if WALL_NEWYEAR
+// ================= Mac update 1.5: the New Year collection (wall.metal, design/new-year/ny_shader.glsl) =================
+// GLSL's pow(x, 2.0) is written x * x, as in wall.metal: the same number, and defined for a negative x too.
+float sq(float x){ return x * x; }
+float gnoise(float2 p){
+  float2 i = floor(p), f = frac(p), u = f*f*f*(f*(f*6.0-15.0)+10.0);
+  float2 a = float2(hash(i), hash(i + 7.7)) * 2.0 - 1.0, b = float2(hash(i+float2(1,0)), hash(i+float2(1,0)+7.7)) * 2.0 - 1.0;
+  float2 c = float2(hash(i+float2(0,1)), hash(i+float2(0,1)+7.7)) * 2.0 - 1.0, d = float2(hash(i+float2(1,1)), hash(i+float2(1,1)+7.7)) * 2.0 - 1.0;
+  return lerp(lerp(dot(a, f), dot(b, f - float2(1,0)), u.x), lerp(dot(c, f - float2(0,1)), dot(d, f - float2(1,1)), u.x), u.y);
+}
+float h1(float n){ return frac(sin(n * 12.9898) * 43758.5453); }
+
+// ---- 9. Holiday Tree (Ёлка) ----
+// The tree stands a little in front of the wall, so its shadow slides against the wall by that distance times the
+// slant of the light; the photo is its shadow under a light roughly like the middle of the day.
+float xmasShadow(float2 p, float3 s, float rot){
+  float3 s0 = float3(-0.62, 0.17, 0.77);
+  float z = max(s.z, 0.25), d = 0.10;
+  float2 off = d * (s.xy / z - s0.xy / s0.z);
+  off = float2(softLimit(off.x, 0.03, 0.06), softLimit(off.y, 0.03, 0.06));   // the tree stands close: it shifts only a little
+  float2 sz = uXmasRect.zw - uXmasRect.xy;
+  float R = 0.0012 + d * SUN_R * uSrc * 1.4 / z;
+  float lod = log2(max(R * 981.0 / sz.y * 0.6, 1.0));
+  float sum = 0.0;
+  for (int i = 0; i < N; i++){
+    float2 n = (p + off + disc(i, rot) * R - uXmasRect.xy) / sz;
+    sum += uXmas.SampleLevel(sClamp, float2(clamp(n.x, 0.0, 1.0), 1.0 - clamp(n.y, 0.0, 1.0)), lod).r;
+  }
+  return sum / float(N);
+}
+
+// ---- 10. Sparkles (Радужные блики) ----
+float hexDist(float2 q){ q = abs(q); return max(q.x * 0.866 + q.y * 0.5, q.y); }
+// Speed (Mac update 1.5): the wall cut into SPOT_GX × SPOT_GY patches; for each, which spots can reach it (nySpotCellsFragment)
+static const int SPOT_GX = 48, SPOT_GY = 30;
+int2 spotCell(float2 p, float W2, float H2){
+  int cx = clamp(int(floor((p.x + W2) / (2.0 * W2) * float(SPOT_GX))), 0, SPOT_GX - 1);
+  int cy = clamp(int(floor((p.y + H2) / (2.0 * H2) * float(SPOT_GY))), 0, SPOT_GY - 1);
+  return int2(cx, cy);
+}
+// Metal's u.uSpots[k * 3 + row]
+float4 spotAt(int k, int row){ return uSpots.Load(int3(k, row, 0)); }
+// Metal's ctz(bits) for bits != 0: the lowest bit set, a power of two, which a float holds exactly
+int lowBit(uint bits){ return int(round(log2(float(bits & (~bits + 1u))))); }
+float3 glints(float2 p, float3 s){
+  float W2 = 0.5 * uWallH * uRes.x / uRes.y;
+  float low = 1.0 - smoothstep(0.10, 0.80, s.y);
+  // the crystal hangs in a window off to the left; its spray lands round a point that follows the light across the wall
+  float dark = 1.0 - smoothstep(-6.0, 2.0, uSunDeg);
+  float rb = max(uRainbow, 0.55 * dark);             // by moonlight the spots keep a little colour
+  float3 sum = (float3)0.0;
+  // each spot's place, direction, size and whether it shows are the same for every pixel: worked out once a frame by
+  // nySpotsFragment (glintSpot), read here (speed only, the sketch's numbers unchanged)
+  // only the spots that can reach this patch of the wall, in the same order: the sum is the same
+  int2 cell = spotCell(p, W2, 0.5 * uWallH);
+  uint4 m0 = uSpotCells.Load(int3(cell.x * 2, cell.y, 0)), m1 = uSpotCells.Load(int3(cell.x * 2 + 1, cell.y, 0));
+  [loop] for (int w = 0; w < 7; w++){
+   uint bits = w == 0 ? m0.x : w == 1 ? m0.y : w == 2 ? m0.z : w == 3 ? m0.w : w == 4 ? m1.x : w == 5 ? m1.y : (m1.z & 0x0FFFFFFFu);   // spots 0…219
+   [loop] while (bits != 0u){
+    int k = w * 32 + lowBit(bits);
+    bits &= bits - 1u;
+    float4 g0 = spotAt(k, 0), g1 = spotAt(k, 1);
+    float on = g1.x;                                   // each spot comes and goes
+    if (on <= 0.0) continue;
+    float2 c = g0.xy, dir = g0.zw;
+    float2 q = p - c;
+    if (dot(q, q) > 0.010) continue;
+    float a1 = g1.y, a3 = g1.z, a4 = g1.w, r = spotAt(k, 2).x;
+    float along = dot(q, dir), across = dot(q, float2(-dir.y, dir.x));
+    float3 m;
+    if (a4 > lerp(0.90, 0.977, dark)){                 // a few large soft spots (fewer at night), hexagonal like the crystal's facets
+      float R = 0.018 + 0.03 * a3, hd = hexDist(mul(q, float2x2(0.8, -0.6, 0.6, 0.8)));
+      float spot = smoothstep(R, R * 0.8, hd) * (0.55 + 0.45 * smoothstep(R * 0.4, R, hd));
+      m = spot * lerp((float3)1.0, hue(a1) * 1.4, 0.75 * rb) * 0.28;
+    } else {
+      float len = (0.0022 + 0.007 * a3 * a3 + 0.010 * step(0.85, a3)) * (0.6 + 0.9 * r / W2) * (1.0 + 0.6 * low);
+      float wid = 0.0020 + 0.0030 * a4;
+      float3 sh = float3(0.75, 0.0, -0.75) * (0.55 * len + 0.0030) * rb;   // red lands furthest out, violet nearest
+      m = float3(exp(-sq((along - sh.x) / len) - sq(across / wid)),
+                 exp(-sq((along - sh.y) / len) - sq(across / wid)),
+                 exp(-sq((along - sh.z) / len) - sq(across / wid)));
+      m *= 0.7 + 1.8 * a1 * a1;
+      if (a4 < 0.05){                                 // a bright star with rays, as in the sparkler photo
+        float d2 = dot(q, q);
+        m += float3(1.0, 0.97, 0.9) * (1.6 * exp(-d2 / 0.0000045)
+             + 0.6 * exp(-abs(across) / 0.0006 - along * along / 0.00025)
+             + 0.6 * exp(-abs(along) / 0.0006 - across * across / 0.00025));
+      }
+    }
+    sum += m * on;
+   }
+  }
+  // at night the spray gathers tight; a few stray spots still reach the edges of the screen
+  if (dark > 0.0){
+    [loop] for (int w2 = 6; w2 < 8; w2++){
+     uint bits2 = w2 == 6 ? (m1.z & 0xF0000000u) : (m1.w & 0x003FFFFFu);                 // stray spots 220…245
+     [loop] while (bits2 != 0u){
+      int k2 = w2 * 32 + lowBit(bits2) - 220;
+      bits2 &= bits2 - 1u;
+      // each stray spot slides along its edge through the night and comes and goes on its own schedule (edgeSpot)
+      float4 e0 = spotAt(220 + k2, 0), e1 = spotAt(220 + k2, 1);
+      float on2 = e1.x;
+      if (on2 <= 0.0) continue;
+      float2 c2 = e0.xy;
+      float2 q2 = p - c2;
+      if (dot(q2, q2) > 0.004) continue;
+      float2 dir2 = e0.zw;
+      float b3 = e1.y, b4 = e1.z;
+      float along2 = dot(q2, dir2), across2 = dot(q2, float2(-dir2.y, dir2.x));
+      float len2 = 0.004 + 0.010 * b3 * b3, wid2 = 0.0020 + 0.0025 * b4;
+      float3 sh2 = float3(0.75, 0.0, -0.75) * (0.55 * len2 + 0.0030) * rb;
+      float3 m2 = float3(exp(-sq((along2 - sh2.x) / len2) - sq(across2 / wid2)),
+                         exp(-sq((along2 - sh2.y) / len2) - sq(across2 / wid2)),
+                         exp(-sq((along2 - sh2.z) / len2) - sq(across2 / wid2)));
+      sum += m2 * (0.6 + 1.2 * b3) * dark * on2;
+     }
+    }
+  }
+  // the window's own light along the left edge, moving a little with the sun
+  float gx = (p.x + W2) / W2 - 0.12 * (uPhaseDay + 1.0);
+  float glow = 0.85 * exp(-gx * gx / 0.09) * (0.75 + 0.25 * smoothstep(-0.5, 0.4, p.y));
+  float lm = dot(sum, (float3)0.333);
+  sum = max(lerp((float3)lm, sum, 1.0 + 0.7 * rb), 0.0);           // the spots' colours, a little richer
+  return (float3)glow + 1.9 * sum;
+}
+
+// ---- 11. Snow (Снег) ----
+// A close look at sunlit snow with the shadow of one fir branch on it (Ed: the branch and the glitter, nothing else).
+// uFir: a fir branch seen from above (white = light); uSnow: grain of real snow from Ed's photo (0.5 = flat).
+float3 snowScene(float2 fc, float2 p, float3 s){
+  float2 g = p * 0.55;                                          // a close look: under a metre of snow across the screen
+  float el = asin(clamp(s.y, 0.02, 1.0)), tanEl = tan(el);
+  float2 toSun = normalize(float2(s.x, -s.z) + float2(0.0, -1e-4));
+  toSun = mul(toSun, float2x2(0.82, 0.57, -0.57, 0.82));       // we look at the snow turned a little, so shadows fall at a slant
+  // A low branch of a fir reaches in from the right, over the snow. It is a real object: it grows out of the tree
+  // (off the screen on the right) right at the snow, and rises towards its tip, as spruce branches turn up, to about
+  // 7 cm above the snow. A point of the branch h above the snow throws its shadow h / tan(sun height) away from the sun,
+  // so the shadow stays fixed where the branch grows out of the tree and its free end swings round with the sun and
+  // grows long when the sun is low. Higher parts throw softer shadows.
+  float tl = clamp(tanEl, 0.0, 0.40) * 0.55 + 0.42;          // never so low that the free end leaves the screen
+  float2 away = toSun / tl;                                    // shadow offset per metre of height
+  float4 fr = float4(-0.16, -0.49, 0.50, 0.17);
+  float vis = 0.0;
+  for (int i = 0; i < 6; i++){
+    float a = float(i) * 2.39996 + ign(fc) * 6.2832;
+    float hb = 0.04;
+    for (int k = 0; k < 4; k++){                               // find the point of the branch this shadow point belongs to
+      float2 b = g + away * hb;
+      hb = lerp(0.07, 0.005, clamp((b.x - fr.x) / (fr.z - fr.x), 0.0, 1.0));
+    }
+    float pen = 0.0015 + hb * 0.02 / tl;                       // higher parts throw softer shadows
+    float2 nb = (g + away * hb + float2(cos(a), sin(a)) * pen * sqrt((float(i) + 0.5) / 6.0) - fr.xy) / (fr.zw - fr.xy);
+    // Metal's ?: reads the branch only inside its picture; here it is read anyway (clamped) and the same side is taken
+    float br = uFir.SampleLevel(sClamp, float2(1.0 - nb.x, 1.0 - nb.y), 0.5).r;
+    vis += (nb.x < 0.0 || nb.x > 1.0 || nb.y < 0.0 || nb.y > 1.0) ? 1.0 : br;
+  }
+  vis /= 6.0;
+  // the grain, taken from the photo, two copies shifted against each other and swapped in big patches so it never visibly repeats
+  float2 t1 = g / 0.24, t2 = g / 0.24 + float2(0.37, 0.61);    // same size and angle (two turned copies would ripple into rings)
+  float w = smoothstep(0.40, 0.60, vnoise(g * 2.6 + 4.0));
+  float fine = lerp(uSnow.Sample(sRepeat, t1).r, uSnow.Sample(sRepeat, t2).r, w) - 0.5;
+  fine /= sqrt(w * w + (1.0 - w) * (1.0 - w)) * 1.0;           // blending two grains must not flatten them
+  float clump = 0.35 * gnoise(g / 0.06 + 1.3) + 0.25 * gnoise(g / 0.025 + 7.1);   // small clumps a few centimetres across
+  // gentle drifts across the clearing
+  float e = 0.01, h0 = gnoise(g / 0.6) + 0.5 * gnoise(g / 0.25 + 3.0);
+  float2 grad = float2(gnoise((g + float2(e, 0)) / 0.6) + 0.5 * gnoise((g + float2(e, 0)) / 0.25 + 3.0) - h0,
+                       gnoise((g + float2(0, e)) / 0.6) + 0.5 * gnoise((g + float2(0, e)) / 0.25 + 3.0) - h0) / e * 0.05;
+  float3 n = normalize(float3(-grad, 1.0)), L = normalize(float3(toSun * cos(el), sin(el)));
+  float dif = clamp(dot(n, L) / max(L.z, 0.3), 0.3, 1.8);
+  // in the sun the grain shows strongly: bright crystals, little blue pits; in the shade it is soft
+  float litG = clamp(1.0 + 1.8 * fine + 0.9 * clump, 0.12, 2.6);
+  float skyG = 1.0 + 0.35 * fine + 0.30 * clump + 0.10 * n.z;
+  float3 light = uAmb * skyG + uC1 * vis * dif * litG;
+  float dark = 1.0 - smoothstep(-6.0, 2.0, uSunDeg);
+  light *= 1.0 + 1.6 * dark;                                  // at night snow still shines under the moon
+  float3 col = uWall * light;
+  // glitter: single crystals flash like little stars, plenty in the sun, a few in the shade; which ones changes with the sun
+  float2 cp = fc / 4.0, cid = floor(cp), cf = frac(cp) - 0.5;
+  float hsh = hash(cid + floor(12.0 * dot(toSun, float2(0.7, 0.3)) + 6.0 * el));
+  float flash = smoothstep(0.962, 0.994, hsh);
+  float star = exp(-dot(cf, cf) * 26.0) + 0.45 * exp(-abs(cf.x) * 22.0 - cf.y * cf.y * 60.0) + 0.45 * exp(-abs(cf.y) * 22.0 - cf.x * cf.x * 60.0);
+  float3 tint = lerp(float3(1.0, 0.97, 0.92), hue(hash(cid + 3.3)), 0.22);
+  col += tint * flash * star * smoothstep(-0.1, 0.25, fine) * (vis * 5.5 * length(uC1) + 0.45 * length(uAmb) * (1.0 - vis));
+  // and now and then a bigger one, a small star with rays
+  float2 bp = fc / 14.0, bid = floor(bp), bf = (frac(bp) - 0.5) * 14.0 / 3.0;
+  float bh = hash(bid + 41.0 + floor(9.0 * dot(toSun, float2(0.4, 0.9)) + 5.0 * el));
+  float big = smoothstep(0.985, 0.998, bh);
+  float bstar = exp(-dot(bf, bf) * 3.0) + 0.6 * exp(-abs(bf.x) * 2.2 - bf.y * bf.y * 14.0) + 0.6 * exp(-abs(bf.y) * 2.2 - bf.x * bf.x * 14.0);
+  col += float3(1.0, 0.98, 0.94) * big * bstar * (vis * 2.2 * length(uC1) + 0.15 * length(uAmb) * (1.0 - vis));
+  return col;
+}
+
+// ---- 12. Frost (Морозное стекло) ----
+float3 winterView(float2 q, float2 sunP, float3 moon, float day, float gold, float dusk, float night){
+  // sky
+  float y = q.y;
+  float3 topD = float3(0.26, 0.45, 0.58), horD = float3(0.74, 0.80, 0.84);
+  float3 topG = float3(0.30, 0.38, 0.62), horG = float3(1.00, 0.60, 0.36);
+  float3 topK = float3(0.12, 0.13, 0.32), horK = float3(0.80, 0.42, 0.50);
+  float3 topN = float3(0.014, 0.024, 0.065), horN = float3(0.05, 0.07, 0.15);
+  float k = smoothstep(-0.15, 0.45, y);
+  float3 sky = lerp(horN, topN, k) * night + lerp(horK, topK, k) * dusk + lerp(horG, topG, k) * gold + lerp(horD, topD, k) * day;
+  sky = lerp(sky, (float3)dot(sky, float3(0.3, 0.55, 0.15)) * 1.05, 0.55 * uCalm / 0.12);
+  // the sun (or the moon) as a soft glow
+  float d = length(q - sunP), dm = length(q - moon.xy);
+  float3 sunC = lerp(float3(1.0, 0.92, 0.78), float3(1.0, 0.55, 0.25), gold + dusk) * (day + gold + dusk);
+  float3 moonC = float3(0.55, 0.65, 0.95) * (night + 0.5 * dusk) * 0.6 * moon.z;   // the moon keeps its own path (rises in the east)
+  float clear = 1.0 - 0.75 * uCalm / 0.12;
+  sky += sunC * (2.2 * exp(-d * d / 0.0025) + 0.55 * exp(-d / 0.16)) * clear;
+  sky += moonC * (2.2 * exp(-dm * dm / 0.0025) + 0.55 * exp(-dm / 0.16)) * clear;
+  // a far line of trees and houses, and snow in front
+  float top = -0.07 + 0.05 * vnoise(float2(q.x * 3.0, 1.0)) + 0.02 * vnoise(float2(q.x * 9.0, 4.0));
+  float band = 0.75 * smoothstep(top + 0.05, top - 0.05, y) * smoothstep(-0.27, -0.16, y);
+  float3 bandC = lerp(float3(0.34, 0.38, 0.44), float3(0.40, 0.32, 0.34), gold + dusk) * (day + gold + dusk * 0.6) + float3(0.012, 0.015, 0.03) * night;
+  float ground = smoothstep(-0.15, -0.25, y);
+  float3 snowC = lerp(float3(0.90, 0.84, 0.86), float3(1.0, 0.78, 0.66), gold) * (day + gold) + float3(0.55, 0.42, 0.52) * dusk + float3(0.05, 0.065, 0.13) * night;
+  float3 c = lerp(sky, bandC, band);
+  c = lerp(c, snowC, ground);
+  return c;
+}
+float townRoof(float x){
+  // how high the lights reach: a low band along the horizon, a little higher towards the sides
+  float s = abs(x) / 0.80;
+  float lot = floor(x / lerp(0.03, 0.08, s));
+  return lerp(-0.135, -0.095, smoothstep(0.05, 1.0, s)) + 0.015 * (h1(lot + 7.0) - 0.5);
+}
+// Small lights, drawn apart from the view: through the ripples they stay small and only wobble. Only the lights are
+// drawn, no houses (Ed): in clusters up both sides, small and many towards the middle (far away), bigger and fewer
+// towards the edges; a few tall coloured ones; a row low down. townRoof() only sets how high the lights reach.
+// As wall.metal's WALL_SPOTS winterLamps(): the signs and lamps read from nySpotsFragment's picture.
+float3 winterLamps(float2 q, float lamps){
+  float3 c = (float3)0.0;
+  float s = clamp(abs(q.x) / 0.80, 0.0, 1.0);
+  float fog = lerp(0.45, 1.0, smoothstep(0.0, 0.8, s));                    // the far end fades into the snow haze
+  // windows: a grid on the house fronts, finer further away; lit ones come in small groups
+  float2 cell = float2(lerp(0.009, 0.030, s), lerp(0.006, 0.012, s));
+  float2 gq = q / cell, id = floor(gq);
+  // every window is between -0.175 and the highest roof, -0.095 + 0.0075 (townRoof); when no window of the 3 × 3 cells
+  // round this one can be there, the loop would add nothing, so it is not run (speed only, the same picture)
+  bool near = (id.y - 0.8) * cell.y <= -0.0875 + 0.0005 && (id.y + 1.8) * cell.y >= -0.175 - 0.0005;
+  if (near) for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++){
+    float2 cid = id + float2(float(i), float(j)), cc = (cid + 0.2 + 0.6 * float2(hash(cid + 4.1), hash(cid + 6.3))) * cell;
+    if (cc.y > townRoof(cc.x) || cc.y < -0.175) continue;
+    float group = step(0.60, vnoise(cid * float2(0.37, 0.55) + 3.0));        // lit windows cluster on some floors and houses
+    if (group * step(0.55, hash(cid + 1.7)) == 0.0) continue;
+    float t = hash(cid + 9.3);
+    float3 lc = t < 0.70 ? float3(1.0, 0.62, 0.28) : t < 0.86 ? float3(1.0, 0.85, 0.65) : float3(0.45, 0.85, 1.0);
+    float dd = length(q - cc), r = 0.16 * cell.x;
+    c += lc * (0.75 * exp(-dd * dd / (r * r)) + 0.008 * exp(-dd / (2.5 * cell.x)));
+  }
+  // neon signs: tall narrow glows on the house fronts
+  for (int i2 = 0; i2 < 12; i2++){
+    // where each sign is, its size and colour: the same for every pixel, worked out by nySpotsFragment (townSign)
+    float4 g0 = spotAt(i2, 0), g1 = spotAt(i2, 1);
+    float ss = g1.w;
+    float2 c0 = g0.xy, hs = g0.zw;
+    float3 lc2 = g1.xyz;
+    float2 dq = (q - c0) / hs;
+    float box = exp(-sq(max(abs(dq.x) - 0.6, 0.0)) * 6.0 - sq(max(abs(dq.y) - 0.7, 0.0)) * 6.0);
+    c += lc2 * (0.9 * box + 0.08 * exp(-length(q - c0) / (0.03 * lerp(0.5, 1.2, ss))));
+  }
+  // street lamps, low on both sides, closer together towards the far end
+  for (int i3 = 0; i3 < 14; i3++){
+    float4 g = spotAt(12 + i3, 0);            // streetLamp, worked out by nySpotsFragment
+    float2 c1 = g.xy;
+    float dd2 = length(q - c1), r2 = g.z;
+    c += float3(1.0, 0.70, 0.40) * (1.0 * exp(-dd2 * dd2 / (r2 * r2)) + 0.05 * exp(-dd2 / 0.02));
+  }
+  return c * lamps * fog;
+}
+float glassH(float2 u){
+  float2 q = u / 3.8; q += float2(gnoise(q * 0.3 + 3.1), gnoise(q * 0.3 + 9.7)) * 1.3;
+  float r1 = 1.0 - abs(gnoise(q) * 1.7), r2 = 1.0 - abs(gnoise(q * 2.13 + 5.2) * 1.7);
+  return r1 * r1 * 0.55 + r2 * r2 * 0.2 + gnoise(u / 34.0) * 0.6;
+}
+float3 frozenGlass(float2 fc, float2 p, float3 s){
+  float W2 = 0.5 * uWallH * uRes.x / uRes.y;
+  float2 u = fc / (uRes.y / 900.0);                            // the glass's own fine texture, the same size on any screen
+  float e = 0.6, hx = glassH(u + float2(e, 0)) - glassH(u - float2(e, 0)), hy = glassH(u + float2(0, e)) - glassH(u - float2(0, e));
+  float2 n = normalize(float3(-hx * 1.1, -hy * 1.1, 1.0)).xy;
+  float day = smoothstep(4.0, 12.0, uSunDeg), gold = smoothstep(-1.0, 4.0, uSunDeg) - day;
+  float dusk = smoothstep(-8.0, -1.0, uSunDeg) - smoothstep(-1.0, 4.0, uSunDeg), night = 1.0 - smoothstep(-8.0, -1.0, uSunDeg);
+  float2 sunP = float2(0.85 * uPhaseDay * W2, -0.10 + clamp(abs(uSunDeg), 0.0, 40.0) * 0.010);
+  float3 moon = float3(0.85 * uMoon.x * W2, -0.10 + clamp(uMoon.y, 0.0, 40.0) * 0.010, uMoon.z * smoothstep(0.0, 4.0, uMoon.y));
+  float2 big = float2(gnoise(u / 240.0), gnoise(u / 240.0 + 17.0)), mid = float2(gnoise(u / 26.0 + 5.0), gnoise(u / 26.0 + 31.0));
+  float2 off = (n * 9.0 + mid * 9.0 + big * 42.0) * (uWallH / 900.0);
+  float3 col = (float3)0.0;
+  float jit = ign(fc) * 6.2832;                                // each pixel turns the blur a little, so small lights stay round
+  for (int i = 0; i < 12; i++){
+    float a = float(i) * 2.39996 + jit, r = sqrt((float(i) + 0.5) / 12.0) * 0.030;
+    col += winterView(p + off + float2(cos(a), sin(a)) * r, sunP, moon, day, gold, dusk, night);
+  }
+  col /= 12.0;
+  float lamps = smoothstep(0.2, 0.9, night + 0.6 * dusk);       // the town's lights come on once it gets dark
+  lamps *= lerp(1.0, smoothstep(-6.0, -11.0, uSunDeg), uMorning);  // and go out before dawn
+  if (lamps > 0.0){
+    float3 lc = (float3)0.0;
+    for (int i2 = 0; i2 < 4; i2++){
+      float a2 = float(i2) * 1.5708 + jit, r2 = 0.0035;
+      lc += winterLamps(p + off * 1.3 + float2(cos(a2), sin(a2)) * r2, lamps);
+    }
+    col += lc * 0.25;
+  }
+  float Lm = dot(col, float3(0.2126, 0.7152, 0.0722));
+  float emb = dot(n, normalize(float2(-0.55, 0.83)));
+  col *= 1.0 + 0.22 * emb;
+  col += float3(0.86, 0.93, 1.0) * sq(max(emb, 0.0)) * (0.02 + 0.20 * Lm);
+  float sheen = smoothstep(0.15, 0.9, 0.5 + 0.5 * gnoise(float2(u.x * 0.7 + u.y, u.y - u.x * 0.4) / 520.0));
+  col += float3(0.85, 0.92, 1.0) * sheen * 0.03 * (0.3 + Lm);
+  return col;
+}
+
+// ---- Speed (Mac update 1.5): what does not depend on the pixel, once a frame ----
+// Sparkles' 220 spots and 26 stray ones, and Frost's 12 signs and 14 street lamps, are the same for every pixel of a
+// frame, but the sketch works them out again for each pixel: most of those scenes' time. nySpotsFragment works them
+// out once, into a picture of 246 × 3 exact numbers (Metal: nySpotsKernel, a list), and glints() and winterLamps()
+// read them. The formulas below are the sketch's, moved here unchanged; the picture on the wall is the same.
+float4 glintSpot(int k, int row, float W2, float3 s, float phase, float phaseDay){
+  float low = 1.0 - smoothstep(0.10, 0.80, s.y);
+  float2 O = float2(lerp(-0.70, 0.25, 0.5 + 0.5 * phaseDay) * W2, 0.06 - 0.22 * s.y);
+  float spread = (0.55 + 0.45 * low) * W2;
+  float turn = 0.9 * phaseDay;
+  float fk = float(k), a1 = h1(fk + 0.5), a2 = h1(fk + 17.3), a3 = h1(fk + 31.1), a4 = h1(fk + 47.9);
+  float on = smoothstep(-0.25, 0.55, sin(phase * (2.0 + 3.0 * a3) + fk * 1.7 + 2.5 * phaseDay));   // each spot comes and goes
+  float ang = 6.2832 * a1 + turn * (a2 - 0.5) * 1.6;
+  float r = spread * (0.04 + 0.96 * pow(a2, 1.15));
+  float2 dir = float2(cos(ang), sin(ang) * 0.82), c = O + dir * r;
+  dir = normalize(dir);
+  return row == 0 ? float4(c, dir) : row == 1 ? float4(on, a1, a3, a4) : float4(r, 0.0, 0.0, 0.0);
+}
+float4 edgeSpot(int k, int row, float W2, float H2, float3 s, float phase, float phaseDay){
+  float2 O = float2(lerp(-0.70, 0.25, 0.5 + 0.5 * phaseDay) * W2, 0.06 - 0.22 * s.y);
+  float fk = float(k) + 300.0, a1 = h1(fk + 0.5), a2 = h1(fk + 17.3), a3 = h1(fk + 31.1), a4 = h1(fk + 47.9);
+  float on = smoothstep(-0.2, 0.6, sin(phase * (3.0 + 4.0 * a3) + fk * 1.7));
+  int side = k % 4;
+  float t = clamp(a1 * 2.0 - 1.0 + 0.45 * sin(phase * (2.0 + 3.0 * a2) + fk * 2.3), -0.97, 0.97);
+  float inset = 0.03 + 0.12 * a2 * a2 * (0.6 + 0.4 * sin(phase * (1.5 + 2.0 * a4) + fk));
+  float2 c = side == 0 ? float2(-W2 + inset, t * H2) : side == 1 ? float2(W2 - inset, t * H2) : side == 2 ? float2(t * W2, H2 - inset) : float2(t * W2, -H2 + inset);
+  float2 dir = normalize(c - O);
+  return row == 0 ? float4(c, dir) : float4(on, a3, a4, 0.0);
+}
+float4 townSign(int i, int row){
+  float fi = float(i), r1 = h1(fi + 21.1), r2 = h1(fi + 25.5), r3 = h1(fi + 28.8);
+  float side = i % 2 == 0 ? -1.0 : 1.0, ss = 0.15 + 0.8 * r1;
+  float2 c0 = float2(side * ss * 0.80, lerp(-0.16, townRoof(side * ss * 0.80) - 0.01, r2));
+  float2 hs = float2(0.004, 0.014) * lerp(0.5, 1.2, ss);
+  float3 lc = r3 < 0.35 ? float3(0.25, 0.95, 1.0) : r3 < 0.65 ? float3(1.0, 0.35, 0.75) : r3 < 0.85 ? float3(1.0, 0.45, 0.20) : float3(1.0, 0.20, 0.18);
+  return row == 0 ? float4(c0, hs) : float4(lc, ss);
+}
+float4 streetLamp(int i){
+  float fi = float(i), side = i % 2 == 0 ? -1.0 : 1.0, t = pow((fi + 0.5) / 14.0, 1.6);
+  float2 c0 = float2(side * lerp(0.05, 0.70, t), lerp(-0.162, -0.180, t));
+  return float4(c0, lerp(0.0015, 0.0035, t), 0.0);
+}
+float4 nySpot(int k, int row){
+  int scene = int(wallScene.w);
+  float wallH = resWallHTex.z;
+  float W2 = 0.5 * wallH * resWallHTex.x / resWallHTex.y;
+  // an if, not ?: (HLSL's ?: works out both sides)
+  if (scene == 10){
+    if (k < 220) return glintSpot(k, row, W2, l1Rough.xyz, srcCornerPhaseCalm.z, newScenes.x);
+    return edgeSpot(k - 220, row, W2, 0.5 * wallH, l1Rough.xyz, srcCornerPhaseCalm.z, newScenes.x);
+  }
+  if (scene == 12){
+    if (k < 12) return townSign(k, row);
+    return streetLamp(k - 12);
+  }
+  return (float4)0.0;
+}
+// Drawn with wallVertex into a 246 × 3 picture: pixel (k, row) is Metal's out[k * 3 + row].
+float4 nySpotsFragment(float4 position : SV_Position) : SV_Target
+{
+  return nySpot(int(position.x), int(position.y));
+}
+// For each patch of the wall, the spots (bit k of 8 words) whose reach, sqrt(0.010) for the spray and sqrt(0.004) for the
+// stray ones, touches it, with room to spare. A spot left out could not have lit any pixel of the patch.
+// Drawn into a 96 × 30 picture: pixel (2 gx, gy) holds Metal's words 0–3 of patch (gx, gy), pixel (2 gx + 1, gy) words 4–7.
+uint4 nySpotCellsFragment(float4 position : SV_Position) : SV_Target
+{
+  int px = int(position.x), gx = px / 2, hf = px - 2 * gx, gy = int(position.y);
+  float wallH = resWallHTex.z, W2 = 0.5 * wallH * resWallHTex.x / resWallHTex.y, H2 = 0.5 * wallH;
+  float2 size = float2(2.0 * W2 / float(SPOT_GX), 2.0 * H2 / float(SPOT_GY));
+  float2 lo = float2(-W2, -H2) + float2(float(gx), float(gy)) * size, hi = lo + size;
+  if (gx == 0) lo.x = -1.0e9;
+  if (gx == SPOT_GX - 1) hi.x = 1.0e9;                         // the patches at the edges reach on past the wall
+  if (gy == 0) lo.y = -1.0e9;
+  if (gy == SPOT_GY - 1) hi.y = 1.0e9;
+  uint4 w = uint4(0u, 0u, 0u, 0u);
+  int first = hf * 128, last = min(246, first + 128);
+  [loop] for (int k = first; k < last; k++){
+    float4 g0 = uSpots.Load(int3(k, 0, 0)), g1 = uSpots.Load(int3(k, 1, 0));
+    if (g1.x <= 0.0) continue;                                // not shown in this frame
+    float reach = (k < 220 ? 0.1 : 0.0633) * 1.05 + 0.002 * max(W2, H2);
+    float2 d = max(max(lo - g0.xy, g0.xy - hi), 0.0);
+    if (dot(d, d) <= reach * reach){
+      int word = (k >> 5) - hf * 4;
+      uint bit = 1u << uint(k & 31);
+      if (word == 0) w.x |= bit; else if (word == 1) w.y |= bit; else if (word == 2) w.z |= bit; else w.w |= bit;
+    }
+  }
+  return w;
+}
+#endif
+
 float4 wallFragment(float4 position : SV_Position) : SV_Target
 {
   uRes = resWallHTex.xy; uWallH = resWallHTex.z; uTex = resWallHTex.w;
@@ -715,6 +1170,9 @@ float4 wallFragment(float4 position : SV_Position) : SV_Target
   uWall = wallScene.xyz; uAmb = ambLayers.xyz;
   uT = weatherMotion.y; uWind = weatherMotion.z; uWindLeaves = weatherMotion.w;
   uPhaseDay = newScenes.x; uGlassNight = newScenes.y; uRainbow = newScenes.z;
+#if WALL_NEWYEAR
+  uSunDeg = newScenes.w; uMoon = moonMorning.xyz; uMorning = moonMorning.w; uXmasRect = xmasRect;
+#endif
 
   float3 gGlass = (float3)1.0;
   // gl_FragCoord: pixel centres at .5, rows counted from the bottom
@@ -725,6 +1183,34 @@ float4 wallFragment(float4 position : SV_Position) : SV_Target
   float rot = ign(fc) * 6.2831853;
   float3 light = uAmb;
   float sun = 0.5;
+#if WALL_NEWYEAR
+  // Mac update 1.5: only the New Year scenes come to this shader (the app picks it by the scene)
+  if (uScene == 11 || uScene == 12){                            // Snow and Frost draw their own colour, no plaster
+    float3 cc;
+    if (uScene == 11) cc = snowScene(fc, p, uL1); else cc = frozenGlass(fc, p, uL1);
+    float2 ed = p / (0.5 * uWallH * float2(uRes.x / uRes.y, 1.0));
+    cc *= 1.0 - 0.18 * smoothstep(0.35, 1.25, length(ed));
+    cc = pow(clamp(cc, 0.0, 1.0), float3(1.0 / 2.2, 1.0 / 2.2, 1.0 / 2.2));
+    cc += ((hash(fc + 3.7) - 0.5) * 0.022 + (hash(floor(fc / 2.0) + 9.1) - 0.5) * 0.008);
+    return float4(cc, 1.0);
+  }
+  if (uScene == 10){                                            // Sparkles light the whole wall
+    float3 k = glints(p, uL1);
+    light = uAmb * 0.88 + uC1 * (0.06 + k);
+    sun = clamp(k.g, 0.0, 1.0);
+  } else if (uScene == 9){
+    // Holiday Tree: the sketch's branch with the tree's shadow in the gap
+    if (uC1.r + uC1.g + uC1.b > 0.002){
+      float3 r = room(p, uL1, uWin1, rot, gGlass);
+      r.x *= 1.25 * xmasShadow(p, uL1, rot);
+      float2 nt = (p - uXmasRect.xy) / (uXmasRect.zw - uXmasRect.xy);   // the tree also keeps a little of the room's light off the wall
+      light *= 0.80 + 0.20 * uXmas.SampleLevel(sClamp, float2(clamp(nt.x, 0.0, 1.0), 1.0 - clamp(nt.y, 0.0, 1.0)), 5.0).r;
+      float v = r.x; sun = v;
+      light += uC1 * v + uC1 * float3(0.10, 0.04, -0.03) * (v * (1.0 - v) * 4.0);   // warm edge where light meets shade
+      light += uC1 * r.y * 0.08;
+    }
+  }
+#else
   if (uScene == 4){
     float3 k = min(prism(p, uL1), 3.5);
     light = uAmb * 0.72 + uC1 * (0.02 + 1.7 * k);              // deeper shade between the blades
@@ -753,6 +1239,7 @@ float4 wallFragment(float4 position : SV_Position) : SV_Target
       light += uC1 * 0.13 * exp(-q.x * q.x / 0.0016 - q.y * q.y / 0.03);
     }
   }
+#endif
   float2 edge = p / (0.5 * uWallH * float2(uRes.x / uRes.y, 1.0));
   light *= 1.0 - 0.24 * smoothstep(0.35, 1.25, length(edge));
   float3 col = uWall * light;

@@ -12,7 +12,8 @@
 //   once read from the prototype (the 119 compared on the screen, 624 more moments) are taken from the old file and
 //   worked out again with today's Swift; beside them the states of update 1.4 (names "v14-…"): the four new scenes
 //   at many moments and places, mirrored and not, the Tree rustling, the window and the blinds in motion with every
-//   plant and weather.
+//   plant and weather; and those of update 1.5 (names "v15-…"): the New Year collection at many moments, nights round
+//   the year's end above all, every wall, the own wall, mirrored and not.
 // - motion.json: the motion's clocks (dapples, water, Tree, window) run over the same moments and winds as here,
 //   frame by frame, and Wind.tree() for a list of winds.
 // - leaves.json: WindowLeaves: the posed pieces of the hanging branch and the palm for a few moments, winds and layers,
@@ -51,6 +52,8 @@ func uniformsJSON(_ u: WallUniformValues) -> [String: Any] {
         // update 1.4
         "moving": u.moving, "phaseDay": u.phaseDay, "glassNight": u.glassNight, "rainbow": u.rainbow,
         "readsPlant": u.readsPlant, "readsTree": u.readsTree, "all": u.all, "leaves": NSNull(), "tree": NSNull(),
+        // update 1.5
+        "moon": u.moon, "morning": u.morning, "xmasRect": u.xmasRect, "readsXmas": u.readsXmas, "readsSnow": u.readsSnow,
     ]
     if let l = u.leaves { o["leaves"] = ["plant": l.plant, "scene": l.scene, "ms": l.ms, "t": l.t] }
     if let k = u.tree { o["tree"] = ["offX": k.off.0, "offY": k.off.1, "k": k.k, "t": k.t, "wind": k.wind] }
@@ -67,7 +70,7 @@ let oldData = try! Data(contentsOf: oldURL)
 let old = try! JSONSerialization.jsonObject(with: oldData) as! [[String: Any]]
 for item in old {
     let name = item["name"] as! String
-    if name.hasPrefix("v14-") { continue }
+    if name.hasPrefix("v14-") || name.hasPrefix("v15-") { continue }
     let i = item["input"] as! [String: Any], c = i["custom"] as! [String: Any], m = i["motion"] as! [String: Any]
     var shade: PadPoint? = nil
     if let s = c["shade"] as? [String: Any] { shade = PadPoint(x: number(s, "x"), y: number(s, "y")) }
@@ -130,9 +133,24 @@ for scene in [1, 2] {
         }
     }
 }
+let v14Count = lighting.count - oldCount
+// update 1.5: the New Year collection: every 23 minutes of five days (the year's last, 4 December, the longest day, the
+// shortest, an autumn day), a place (north and south), a wall or the own wall, a size, cloud, mirrored or not
+var y = 0
+for doy in [365, 338, 172, 355, 300] {
+    for m in stride(from: 0, to: 1440, by: 23) {
+        let (lat, lng) = places[y % 4], (w, h) = sizes[y % 5]
+        var f = WallFrameInput(ms: moment(doy, m), minutes: Double((m + 60 * (y % 5)) % 1440), lat: lat, lng: lng, scene: 9 + y % 4,
+                               wall: y % 7 == 6 ? -1 : y % 6, custom: custom(y), winPlant: [0, 2, 5][y % 3], cloud: Double(y % 5) / 4,
+                               weather: y % 3, width: w, height: h)
+        f.mirror = (y / 4) % 2 == 0
+        lighting.append(["name": "v15-scene\(f.scene)-\(y)", "input": inputJSON(f), "uniforms": uniformsJSON(WallLighting.uniforms(f))])
+        y += 1
+    }
+}
 let data = try! JSONSerialization.data(withJSONObject: lighting, options: [.sortedKeys])
 try! data.write(to: out.appendingPathComponent("lighting.json"))
-print("lighting.json: \(lighting.count) states (\(oldCount) old ones worked out again, \(lighting.count - oldCount) of update 1.4)")
+print("lighting.json: \(lighting.count) states (\(oldCount) old ones worked out again, \(v14Count) of update 1.4, \(y) of update 1.5)")
 
 // ---------- the motion's clocks ----------
 
