@@ -9,8 +9,12 @@ enum Strings {
     /// the switch under the time slider. On: the wall shows the current moment.
     static let followSun = "Live sun"
     /// names under the scene pictures, in the film's order (Scene.allCases, use Scene.index): the prototype's four,
-    /// then the four of update 1.4 (approved by Ed with the update's task, 25 November 2026).
-    static let scenes = ["Dapples", "Window", "Blinds", "Water", "Prism", "Moon Gate", "Tree", "Glass Blocks"]
+    /// then the four of update 1.4 (approved by Ed with the update's task, 25 November 2026), then the New Year
+    /// collection of update 1.5 (approved by Ed, 4 December 2026).
+    static let scenes = ["Dapples", "Window", "Blinds", "Water", "Prism", "Moon Gate", "Tree", "Glass Blocks",
+                         "Holiday Tree", "Sparkles", "Snow", "Frost"]
+    /// Approved by Ed (4 December 2026, update 1.5): the heading over the New Year row of the film, after a snowflake.
+    static let newYearSeries = "LIMITED NEW YEAR SERIES"
     /// Approved by Ed: the switch for the real weather.
     static let liveWeather = "Live weather"
     /// Approved by Ed (18 November 2026, update 1.1): the switch of the live motion, third under Live weather.
@@ -51,6 +55,12 @@ enum Strings {
     static let addScreenSaver = "Add screen saver"
     /// the button once it is installed: opens System Settings → Wallpaper
     static let chooseScreenSaver = "Choose in System Settings"
+
+    // Checking for updates by hand (design/panel/update-check-a.*): Ed chose variant A and approved both texts on 27 November 2026.
+    /// the caption of the row under Screensaver
+    static let updates = "Updates"
+    /// its button; Sparkle then looks for a new version and says what it found in its own window
+    static let checkNow = "Check now"
 
     // Settings 1.4 (design/panel/settings-v2.*), approved by Ed on 25 November 2026. The caption at the top is
     // `settings` below, now also seen.
