@@ -27,6 +27,11 @@ static partial class Check
     {
         const string g = "package: update from 1.1.1";
         if (oldBundle == null || !File.Exists(oldBundle)) { Result(g, "an update from the Store's 1.1.1", "N/A", "no 1.1.1 bundle given (HIDAMARI_CHECK_OLD_BUNDLE)"); return; }
+        // this runs before Setup: Windows 11's first sign-in screen (windows-11-arm) would cover the desktop, and the app
+        // rightly pauses under it
+        CloseFirstSignIn();
+        Desk.MinimizeAll();
+        Thread.Sleep(2000);
         Ps($"Get-AppxPackage -Name {PackageName} | Remove-AppxPackage");
         var (c1, o1) = Ps($"Add-AppxPackage -Path '{oldBundle}'");
         var old = Find();
@@ -243,6 +248,19 @@ static partial class Check
 
     static JsonObject SettingsNow() => JsonNode.Parse(File.ReadAllText(SettingsFile))!.AsObject();
 
+    /// A line anywhere in the run's log (the counter asks at the start, often before the first frame StartApp waits for).
+    static string? Anywhere(Run r, string text, TimeSpan timeout)
+    {
+        var sw = Stopwatch.StartNew();
+        do
+        {
+            var l = r.Lines().FirstOrDefault(x => x.Contains(text));
+            if (l != null) return l;
+            Thread.Sleep(250);
+        } while (sw.Elapsed < timeout);
+        return null;
+    }
+
     static void UsageCounter()
     {
         const string g = "usage counter";
@@ -258,7 +276,7 @@ static partial class Check
         {
             try
             {
-                var not = r.Next("usage: not counted", TimeSpan.FromSeconds(40));
+                var not = Anywhere(r, "usage: not counted", TimeSpan.FromSeconds(40));
                 Thread.Sleep(1500);
                 Esc();
                 Thread.Sleep(1000);
@@ -274,7 +292,7 @@ static partial class Check
         {
             try
             {
-                var counted = r.Next("usage: counted for ", TimeSpan.FromSeconds(40));
+                var counted = Anywhere(r, "usage: counted for ", TimeSpan.FromSeconds(40));
                 Thread.Sleep(1500);
                 var s = SettingsNow();
                 var (line, h) = server.Count > 0 ? server.Asked[0] : ("none", new Dictionary<string, string>());
@@ -312,7 +330,7 @@ static partial class Check
         {
             try
             {
-                var counted = r.Next("usage: counted for ", TimeSpan.FromSeconds(40));
+                var counted = Anywhere(r, "usage: counted for ", TimeSpan.FromSeconds(40));
                 var line = server.Count > 1 ? server.Asked[1].line : "none";
                 Result(g, "the next day: asked once more, without ?first=1", counted != null && server.Count == 2 && line == "GET /windows/ping HTTP/1.1",
                     $"{counted ?? "no line"}; {line}");

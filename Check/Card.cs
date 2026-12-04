@@ -144,7 +144,14 @@ static partial class Check
     /// The wall's state as last drawn on the main screen (the app's check copy of komorebi.render's argument).
     static JsonElement? WallState(Run run)
     {
-        var text = Run.Read(Path.Combine(run.Folder, "canvas", "state-DISPLAY1.json"));
+        var dir = Path.Combine(run.Folder, "canvas");
+        var text = Run.Read(Path.Combine(dir, "state-DISPLAY1.json"));
+        // Windows may rename the screen (DISPLAY1 → DISPLAY3) when the graphics adapter restarts: then the newest state
+        if (text.Length == 0 && Directory.Exists(dir))
+        {
+            var f = new DirectoryInfo(dir).GetFiles("state-*.json").OrderByDescending(x => x.LastWriteTimeUtc).FirstOrDefault();
+            if (f != null) text = Run.Read(f.FullName);
+        }
         if (text.Length == 0) return null;
         try { return JsonDocument.Parse(text).RootElement.Clone(); } catch { return null; }
     }
