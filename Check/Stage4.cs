@@ -116,7 +116,10 @@ static partial class Check
             foreach (var (file, folder, web, scale) in new[] { ("states.json", "still", false, 1.0), ("motion-states.json", "motion", false, 1.0),
                                                                 ("1.4-states.json", "still-1.4", false, 1.0), ("1.4-motion-states.json", "motion-1.4", false, 1.0),
                                                                 ("states.json", "still-half", true, 0.5), ("motion-states.json", "motion-half", true, 0.5),
-                                                                ("1.4-states.json", "still-1.4-half", true, 0.5), ("1.4-motion-states.json", "motion-1.4-half", true, 0.5) })
+                                                                ("1.4-states.json", "still-1.4-half", true, 0.5), ("1.4-motion-states.json", "motion-1.4-half", true, 0.5),
+                                                                // Windows 1.2 (the Mac's 1.5): the New Year scenes, then the window, which must not stay
+                                                                // black after them (tools/windows-1-2.sh on the Mac)
+                                                                ("1.5-states.json", "still-1.5", false, 1.0), ("1.5-states.json", "still-1.5-half", true, 0.5) })
             {
                 var dir = Path.Combine(Stage4Dir, "compare", folder);
                 var sw = Stopwatch.StartNew();
@@ -127,11 +130,31 @@ static partial class Check
                 var info = Run.Read(done);
                 Say($"compare {folder}: {info} after {sw.Elapsed.TotalSeconds:F0} s");
                 numbers[$"compare-{folder}-seconds"] = Math.Round(sw.Elapsed.TotalSeconds);
+                if (file == "1.5-states.json") AfterNewYear(g, dir, web);
                 if (!web) { Result(g, $"Direct3D drew the {folder} states for the comparison with Metal", info.Contains("\"ok\":true"), info); continue; }
                 CompareFolder(g, folder, dir, JsonDocument.Parse(File.ReadAllText(Here(file))).RootElement.EnumerateArray().Select(e => e.GetProperty("name").GetString()!).ToList());
             }
         }
         finally { run.SaveLog("hidamari.log"); Stop(run); }
+    }
+
+    /// Windows 1.2: the window drawn right after the New Year scenes (the last states of 1.5-states.json) is not black,
+    /// in Direct3D and in the web engine (on the Mac the web fallback once kept the New Year's state).
+    static void AfterNewYear(string g, string dir, bool web)
+    {
+        var names = new[] { "window-after-new-year-plant0", "window-after-new-year-plant2", "window-after-new-year-plant5", "window-after-new-year-plant2-right" };
+        var lines = new List<string>();
+        bool ok = true;
+        foreach (var n in names)
+            foreach (var by in web ? new[] { "d3d", "web" } : new[] { "d3d" })
+            {
+                using var b = Pictures.Load(Path.Combine(dir, by, n + ".png"));
+                var level = b == null ? 0 : Level(b);
+                if (level <= 20) ok = false;
+                lines.Add($"{n} {by} {level:F0}");
+            }
+        Result(g, $"the window after the New Year scenes is drawn, not black ({(web ? "Direct3D and the web engine" : "Direct3D")})", ok,
+            "mean level of each picture, 0–255: " + string.Join("; ", lines));
     }
 
     /// Direct3D's frames against the web engine's, state by state (the limits of the Mac's comparison).

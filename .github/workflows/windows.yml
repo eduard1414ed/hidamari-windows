@@ -91,10 +91,17 @@ jobs:
           dotnet-version: '10.0.x'
       - name: The package for the Store
         shell: pwsh
-        run: ci/package.ps1 -Version 1.1.1 -Out out/store
+        run: ci/package.ps1 -Version 1.2.0 -Out out/store
       - name: A newer package, for the update check only
         shell: pwsh
-        run: ci/package.ps1 -Version 1.1.2 -Out out/update
+        run: ci/package.ps1 -Version 1.2.1 -Out out/update
+      # the version in the Store now, built from its own tag, for the check of the update from it (Check/Stage7.cs)
+      - name: The Store's 1.1.1, for the check of the update from it
+        shell: pwsh
+        run: |
+          git fetch -q --depth 1 origin "refs/tags/windows-stage-6.1:refs/tags/windows-stage-6.1"
+          git worktree add -f ../old windows-stage-6.1
+          ../old/ci/package.ps1 -Version 1.1.1 -Out out/old
       - uses: actions/upload-artifact@v5
         with:
           name: Hidamari-msix
@@ -106,6 +113,11 @@ jobs:
         with:
           name: update-test-msix
           path: out/update/*.msixbundle
+          retention-days: 5
+      - uses: actions/upload-artifact@v5
+        with:
+          name: old-msix
+          path: out/old/*.msixbundle
           retention-days: 5
 
   # Microsoft's Windows App Certification Kit, as Partner Center runs it, on a copy signed for this run
@@ -162,6 +174,10 @@ jobs:
         with:
           name: update-test-msix
           path: out/update
+      - uses: actions/download-artifact@v5
+        with:
+          name: old-msix
+          path: out/old
 
       - name: Build the check and the probe
         shell: pwsh
@@ -169,7 +185,7 @@ jobs:
           $a = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
           dotnet publish HidamariProbe -c Release -r "win-$a" -o out/probe
           dotnet build Check -c Release -o out/check
-          Get-ChildItem out/store, out/update | Format-Table Name, Length
+          Get-ChildItem out/store, out/update, out/old | Format-Table Name, Length
 
       - name: WebView2 runtime
         shell: pwsh
@@ -181,7 +197,17 @@ jobs:
           New-Item -ItemType Directory -Force out/signed | Out-Null
           Copy-Item (Get-ChildItem out/store/*.msixbundle).FullName out/signed/store.msixbundle
           Copy-Item (Get-ChildItem out/update/*.msixbundle).FullName out/signed/update.msixbundle
-          ci/sign-test.ps1 out/signed/store.msixbundle out/signed/update.msixbundle
+          Copy-Item (Get-ChildItem out/old/*.msixbundle).FullName out/signed/old.msixbundle
+          ci/sign-test.ps1 out/signed/store.msixbundle out/signed/update.msixbundle out/signed/old.msixbundle
+
+      # the usage counter (Windows 1.2): an app started by Windows or from Start is not in check mode and would ask the
+      # real hidamari.tsarionov.com/windows/ping; on these machines that name leads nowhere, so Ed's count stays clean
+      - name: Keep the usage counter's server out of the checks
+        shell: pwsh
+        run: |
+          Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "`n0.0.0.0 hidamari.tsarionov.com`n:: hidamari.tsarionov.com"
+          ipconfig /flushdns | Out-Null
+          Resolve-DnsName hidamari.tsarionov.com -ErrorAction SilentlyContinue | Format-Table Name, IPAddress
 
       - name: Keep the wsl.exe prompt off the desktop
         shell: pwsh
@@ -206,6 +232,7 @@ jobs:
         shell: pwsh
         env:
           MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.mode || (contains(github.event.head_commit.message, '[full]') && 'full' || 'quick') }}
+          HIDAMARI_CHECK_OLD_BUNDLE: out/signed/old.msixbundle
         run: out/check/Check.exe package out/signed/store.msixbundle out/signed/update.msixbundle out/probe/HidamariProbe.exe results $env:MODE
 
       - name: Collect journals

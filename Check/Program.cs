@@ -62,6 +62,7 @@ static partial class Check
             if (packaged)
             {
                 Directory.CreateDirectory(Path.Combine(outDir, "package"));
+                Part("package: update from 1.1.1", UpdateFrom111);   // Stage7.cs: before the new package is installed afresh
                 Part("package: install", Install);
                 if (familyName == null) throw new InvalidOperationException("the package is not installed");
             }
@@ -70,10 +71,14 @@ static partial class Check
             Part("card", CardRun);
             Part("card placement", CardPlaces);
             Part("card pictures", CardShots);
+            Part("card: New Year", NewYearCard);
             Part("card memory", CardMemory);
             Part("place", PlaceRun);
             Part("weather", WeatherRun);
             Part("stage 4", Stage4Run);
+            Part("settings: unknown scene", UnknownScene);
+            Part("usage counter", UsageCounter);
+            Part("frame cost", FrameCost);
             Part("no WebView2", NoWebView2Run);
             if (full) Part("memory", Variants);
             Part("session end", EndSession);

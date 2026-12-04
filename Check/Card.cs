@@ -508,7 +508,7 @@ static partial class Check
         Pictures.Crop(Pictures.Shot(null), l.Window, "card/picker-real.png");
         Press("pad", "the own wall was changed", s => I(s, "wall") == -1 && Math.Abs(D(s.GetProperty("custom"), "x") - 0.25) < 0.08 && Math.Abs(D(s.GetProperty("custom"), "y") - 0.3) < 0.08,
             "own-pad", "a press on the field: an own wall of that colour", 0.25, 0.3);
-        var thumbs = run.Next("thumbs: 13 pictures of the own wall drawn", TimeSpan.FromSeconds(300));
+        var thumbs = run.Next("thumbs: 15 pictures of the own wall drawn", TimeSpan.FromSeconds(300));
         Result(o, "its small pictures are drawn half a second after the hand lets go", thumbs != null, thumbs ?? "none within 300 s");
         facts["ownThumbsMs"] = thumbs != null ? Run.Number(thumbs, "drawn in ") : null;
         // the small pictures take the wall's engine for a while (36 s on GitHub's machines without a graphics card,
@@ -629,7 +629,7 @@ static partial class Check
             $"journal: {said ?? "nothing"}; settings.json: {(saved.Contains("\"windowOnRight\": true") ? "windowOnRight true" : "no windowOnRight true")}");
         // each scene on the wall: only the window and the blinds are mirrored
         var wrong = new List<string>();
-        foreach (var sc in new[] { 1, 2, 6, 7, 8, 0, 3, 4 })
+        foreach (var sc in new[] { 1, 2, 6, 7, 8, 9, 11, 0, 3, 4, 10, 12 })
         {
             run.Mark();
             var stateFile = Path.Combine(run.Folder, "canvas", "state-DISPLAY1.json");
@@ -642,12 +642,12 @@ static partial class Check
             Thread.Sleep(300);
             var st = WallState(run)?.GetProperty("state");
             bool mirror = st != null && st.Value.TryGetProperty("mirror", out var mv) && mv.ValueKind == JsonValueKind.True;
-            bool want = sc is 1 or 2 or 6 or 7 or 8;   // Scenes.Mirrors (the Mac's update 1.4)
+            bool want = sc is 1 or 2 or 6 or 7 or 8 or 9 or 11;   // Scenes.Mirrors (the Mac's updates 1.4 and 1.5)
             if (st == null || st.Value.GetProperty("scene").GetInt32() != sc || mirror != want) wrong.Add($"scene {sc}: mirror {mirror} ({frame ?? "no frame"})");
             KeepForMac(run, $"light-right-scene{sc}");
         }
-        Result(g, "Right mirrors the window, the blinds, Moon Gate, the Tree and the glass blocks, not the dapples, the water and the prism", wrong.Count == 0,
-            wrong.Count == 0 ? "window, blinds, Moon Gate, Tree and glass blocks mirrored; dapples, water and prism as they were (frames kept for the Mac)" : string.Join("; ", wrong));
+        Result(g, "Right mirrors the window, the blinds, Moon Gate, the Tree, the glass blocks, Holiday Tree and Snow, not the dapples, the water, the prism, Sparkles and Frost", wrong.Count == 0,
+            wrong.Count == 0 ? "window, blinds, Moon Gate, Tree, glass blocks, Holiday Tree and Snow mirrored; dapples, water, prism, Sparkles and Frost as they were (frames kept for the Mac)" : string.Join("; ", wrong));
         // the small pictures, seen on the card
         Command(run, new { @do = "choose", type = "set", change = new Dictionary<string, object> { ["scene"] = 1 } });
         run.Next("frame ", TimeSpan.FromSeconds(120));
@@ -657,7 +657,7 @@ static partial class Check
         Thread.Sleep(1200);
         l = ReadLayout(run) ?? l;
         Pictures.Crop(Pictures.Shot(null), l.Window, "card/light-right.png");
-        Result(g, "the small pictures of the window, the blinds, Moon Gate, the Tree, the glass blocks and the plants turn over", l.Str("mirroredScenes") == "1,2,6,7,8" && l.Is("mirroredPlants"),
+        Result(g, "the small pictures of the window, the blinds, Moon Gate, the Tree, the glass blocks, Holiday Tree, Snow and the plants turn over", l.Str("mirroredScenes") == "1,2,6,7,8,9,11" && l.Is("mirroredPlants"),
             $"turned over: scenes {l.Str("mirroredScenes")}, plants {l.Is("mirroredPlants")} (picture card/light-right.png)");
         // back to the scene it was, the settings open again
         if (int.TryParse(sceneBefore, out var before))
@@ -698,7 +698,7 @@ static partial class Check
             var (l2, _) = OpenByIcon(again);
             Result(g, "after a restart the card shows the same", l2 != null && l2.Str("scene") == "3" && l2.Str("wall") == "4" && !l2.Is("follow") && l2.Str("weather") == "cloudy",
                 l2 == null ? "card not open" : $"scene {l2.Str("scene")}, wall {l2.Str("wall")}, Live sun {(l2.Is("follow") ? "on" : "off")}, weather {l2.Str("weather")}");
-            Result(g, "Light from: Right survives a restart", l2 != null && l2.Is("lightRight") && l2.Str("mirroredScenes") == "1,2,6,7,8",
+            Result(g, "Light from: Right survives a restart", l2 != null && l2.Is("lightRight") && l2.Str("mirroredScenes") == "1,2,6,7,8,9,11",
                 l2 == null ? "card not open" : $"right {l2.Is("lightRight")}, pictures turned over: {l2.Str("mirroredScenes")}");
             Esc();
         }
@@ -761,7 +761,7 @@ static partial class Check
     // ================= an own wall made in 1.0, after the update to 1.1 =================
 
     static readonly string[] OwnThumbs10 = { "dapples", "blinds", "water", "window-0", "window-2", "window-5", "plant-0", "plant-2", "plant-5" };
-    static readonly string[] OwnThumbs11 = { "dapples", "blinds", "water", "prism", "moon-gate", "tree", "glass-blocks",
+    static readonly string[] OwnThumbs11 = { "dapples", "blinds", "water", "prism", "moon-gate", "tree", "glass-blocks", "holiday-tree", "sparkles",
         "window-0", "window-2", "window-5", "plant-0", "plant-2", "plant-5" };
 
     /// The Thumbs folder as 1.0 left it: the nine pictures of its own wall, nothing of the scenes 1.1 added.
@@ -787,7 +787,7 @@ static partial class Check
         {
             try
             {
-                var drawn = run.Next("thumbs: 13 pictures of the own wall drawn", TimeSpan.FromSeconds(300));
+                var drawn = run.Next("thumbs: 15 pictures of the own wall drawn", TimeSpan.FromSeconds(300));
                 var missing = Missing();
                 Result(g, "own wall at start: the pictures of the new scenes are drawn", drawn != null && missing == "",
                     $"{drawn ?? "nothing drawn within 300 s"}; missing: {(missing == "" ? "none" : missing)}");
@@ -803,7 +803,7 @@ static partial class Check
             {
                 run.Mark();
                 Command(run, new { @do = "choose", type = "set", change = new { wall = -1 } });
-                var drawn = run.Next("thumbs: 13 pictures of the own wall drawn", TimeSpan.FromSeconds(300));
+                var drawn = run.Next("thumbs: 15 pictures of the own wall drawn", TimeSpan.FromSeconds(300));
                 var missing = Missing();
                 Result(g, "own wall chosen later: the pictures of the new scenes are drawn", drawn != null && missing == "",
                     $"{drawn ?? "nothing drawn within 300 s"}; missing: {(missing == "" ? "none" : missing)}");
